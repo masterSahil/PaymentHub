@@ -1,0 +1,180 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getCurrentUser } from "@/lib/auth";
+import {
+  buildRazorpayFailureDetails,
+  buildRazorpayPaymentDetails,
+  fetchRazorpayOrderPayments,
+  fetchRazorpayPayment,
+} from "@/lib/razorpay";
+
+/**
+ * ==============================================================================
+ * RAZORPAY PAYMENT FAILURE SYNC (POST /api/checkout/fail)
+ * ==============================================================================
+ * Called by checkout UI when Razorpay emits "payment.failed".
+ * Never trusts client status blindly — verifies payment state directly against
+ * Razorpay's API before marking the Order as "failed" in PostgreSQL.
+ */
+
+export async function POST(req: NextRequest) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Authentication required to record payment failure." },
+        { status: 401 }
+      );
+    }
+
+    const body = await req.json();
+    const {
+      orderId,
+      razorpay_order_id,
+      razorpay_payment_id,
+      error_code,
+      error_description,
+      error_reason,
+      error_source,
+      error_step,
+    } = body || {};
+
+    if (!orderId) {
+      return NextResponse.json({ error: "orderId is required." }, { status: 400 });
+    }
+
+    // 1. Load order from PostgreSQL and confirm ownership
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+    });
+
+    if (!order) {
+      return NextResponse.json({ error: "Order not found." }, { status: 404 });
+    }
+
+    if (order.userId && order.userId !== session.userId && session.role !== "admin") {
+      return NextResponse.json({ error: "Unauthorized order access." }, { status: 403 });
+    }
+
+    if (
+      razorpay_order_id &&
+      order.razorpayOrderId &&
+      order.razorpayOrderId !== razorpay_order_id
+    ) {
+      return NextResponse.json(
+        { error: "Razorpay order ID mismatch." },
+        { status: 400 }
+      );
+    }
+
+    // 2. Never downgrade an already paid order
+    if (order.status === "paid") {
+      return NextResponse.json({
+        success: true,
+        orderId: order.id,
+        status: "paid",
+      });
+    }
+
+    // 3. Verify real payment state directly with Razorpay API (Zero-Trust)
+    let verifiedPayment: any = null;
+
+    if (typeof razorpay_payment_id === "string" && razorpay_payment_id.trim()) {
+      const fetched = await fetchRazorpayPayment(razorpay_payment_id.trim());
+      if (
+        order.razorpayOrderId &&
+        fetched?.order_id &&
+        fetched.order_id !== order.razorpayOrderId
+      ) {
+        return NextResponse.json(
+          { error: "Payment does not belong to this Razorpay order." },
+          { status: 400 }
+        );
+      }
+      verifiedPayment = fetched;
+    } else if (order.razorpayOrderId) {
+      const orderPayments = await fetchRazorpayOrderPayments(order.razorpayOrderId);
+      const items = Array.isArray(orderPayments?.items) ? orderPayments.items : [];
+      verifiedPayment =
+        items.find((p: any) => p.status === "captured") ||
+        items.find((p: any) => p.status === "failed") ||
+        items[0] ||
+        null;
+    }
+
+    // 4. Safety check: if Razorpay actually captured this payment, recover to "paid"
+    if (verifiedPayment?.status === "captured") {
+      const paidDetails = buildRazorpayPaymentDetails(
+        verifiedPayment,
+        "fail_route_recovered_captured"
+      );
+
+      await prisma.order.updateMany({
+        where: {
+          id: order.id,
+          status: { in: ["pending", "failed"] },
+        },
+        data: {
+          status: "paid",
+          razorpayPaymentId: verifiedPayment.id,
+          paymentDetails: paidDetails as Record<string, any>,
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        orderId: order.id,
+        status: "paid",
+      });
+    }
+
+    // 5. Require Razorpay confirmation of failure (or failed attempt on this order)
+    if (verifiedPayment && verifiedPayment.status !== "failed") {
+      return NextResponse.json(
+        {
+          error: `Cannot mark order failed while Razorpay payment status is '${verifiedPayment.status}'.`,
+        },
+        { status: 409 }
+      );
+    }
+
+    const failureDetails = buildRazorpayFailureDetails(
+      verifiedPayment,
+      {
+        code: error_code,
+        description: error_description,
+        reason: error_reason,
+        source: error_source,
+        step: error_step,
+      },
+      "checkout_failed_verified"
+    );
+
+    await prisma.order.updateMany({
+      where: {
+        id: order.id,
+        status: { in: ["pending", "failed"] },
+      },
+      data: {
+        status: "failed",
+        razorpayPaymentId:
+          verifiedPayment?.id || razorpay_payment_id || order.razorpayPaymentId,
+        paymentDetails: failureDetails as Record<string, any>,
+      },
+    });
+
+    return NextResponse.json({
+      success: true,
+      orderId: order.id,
+      status: "failed",
+      errorDescription: failureDetails.errorDescription,
+    });
+  } catch (error: any) {
+    console.error("[Razorpay Fail Sync Error]", error);
+    return NextResponse.json(
+      { error: error.message || "Failed to record payment failure." },
+      { status: 500 }
+    );
+  }
+}
+

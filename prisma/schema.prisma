@@ -1,0 +1,110 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  password  String
+  role      String   @default("user")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  orders    Order[]
+
+  @@map("users")
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  title       String
+  slug        String   @unique
+  description String
+  features    String[] @default([])
+  price       Float
+  currency    String   @default("INR")
+  badge       String?  @default("")
+  category    String   @default("Hardware")
+  imageUrl    String?  @default("")
+  inStock     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  orders      Order[]
+
+  @@map("products")
+}
+
+model Order {
+  id              String   @id @default(cuid())
+  invoiceNumber   String   @unique
+  userId          String?
+  userRef         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user            Json
+  productId       String?
+  productRef      Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  product         Json
+  amount            Float
+  refundedAmount    Float    @default(0)
+  currency          String   @default("INR")
+  status            String   @default("pending")
+  paymentGateway    String   @default("razorpay")
+  razorpayOrderId   String?  @unique
+  razorpayPaymentId String?  @unique
+  razorpaySignature String?
+  paymentDetails    Json?
+  receipt           Json?
+  refunds           Refund[]
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId])
+  @@index([productId])
+  @@index([status])
+  @@map("orders")
+}
+
+model Refund {
+  id                String    @id @default(cuid())
+  orderId           String
+  order             Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  userId            String?
+  razorpayRefundId  String?   @unique
+  razorpayPaymentId String?
+  amount            Float
+  currency          String    @default("INR")
+  speedRequested    String    @default("normal")
+  speedProcessed    String?
+  status            String    @default("requested")
+  reason            String
+  adminNote         String?
+  rrn               String?
+  requestedBy       String    @default("customer")
+  processedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([orderId])
+  @@index([userId])
+  @@index([status])
+  @@map("refunds")
+}
+
+model PaymentWebhookLog {
+  id        String   @id @default(cuid())
+  event     String
+  orderId   String?
+  chargeId  String?
+  payload   Json
+  headers   Json?
+  status    String   @default("processed")
+  createdAt DateTime @default(now())
+
+  @@index([orderId])
+  @@index([chargeId])
+  @@map("payment_webhook_logs")
+}
