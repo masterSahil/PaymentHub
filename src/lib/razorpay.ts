@@ -290,3 +290,62 @@ export async function fetchRazorpayRefund(refundId: string) {
   return razorpay.refunds.fetch(refundId);
 }
 
+/**
+ * Extracts a clean, user-safe message and HTTP status code from Razorpay SDK errors
+ * (which typically reject with `{ statusCode, error: { code, description } }` rather than Error.message).
+ */
+export function extractRazorpayError(
+  err: unknown,
+  fallbackMessage = "Payment gateway request failed."
+): { message: string; statusCode: number; code?: string } {
+  if (!err || typeof err !== "object") {
+    return { message: fallbackMessage, statusCode: 502 };
+  }
+
+  const record = err as {
+    statusCode?: unknown;
+    message?: unknown;
+    error?: {
+      code?: unknown;
+      description?: unknown;
+      reason?: unknown;
+    };
+  };
+
+  const rawStatus =
+    typeof record.statusCode === "number" && Number.isFinite(record.statusCode)
+      ? record.statusCode
+      : undefined;
+
+  const gatewayDescription =
+    typeof record.error?.description === "string" && record.error.description.trim()
+      ? record.error.description.trim()
+      : undefined;
+
+  const gatewayCode =
+    typeof record.error?.code === "string" && record.error.code.trim()
+      ? record.error.code.trim()
+      : undefined;
+
+  const errorMessage =
+    typeof record.message === "string" && record.message.trim()
+      ? record.message.trim()
+      : undefined;
+
+  const message = gatewayDescription || errorMessage || fallbackMessage;
+
+  // Map upstream 4xx to client-actionable status (400/404/409/422), upstream 5xx to 502 Bad Gateway
+  let statusCode = 502;
+  if (rawStatus !== undefined) {
+    if (rawStatus >= 400 && rawStatus < 500) {
+      statusCode = rawStatus;
+    } else if (rawStatus >= 500) {
+      statusCode = 502;
+    }
+  } else if (errorMessage && !gatewayDescription) {
+    statusCode = 500;
+  }
+
+  return { message, statusCode, code: gatewayCode };
+}
+

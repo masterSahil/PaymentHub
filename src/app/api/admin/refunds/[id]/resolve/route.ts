@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
-import { executeRazorpayRefundForOrder } from "@/lib/refunds";
+import { executeRazorpayRefundForOrder, resolveRefundHttpError } from "@/lib/refunds";
 
 /**
  * ==============================================================================
@@ -98,11 +98,12 @@ export async function POST(
       { error: "Invalid action. Expected 'approve' or 'reject'." },
       { status: 400 }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Refund Resolve Error]", error);
+    const parsed = resolveRefundHttpError(error, "Failed to resolve refund request.");
     return NextResponse.json(
-      { error: error.message || "Failed to resolve refund request." },
-      { status: 500 }
+      { error: parsed.message, code: parsed.code },
+      { status: parsed.statusCode }
     );
   }
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { executeRazorpayRefundForOrder } from "@/lib/refunds";
+import { executeRazorpayRefundForOrder, resolveRefundHttpError } from "@/lib/refunds";
 
 /**
  * ==============================================================================
@@ -46,11 +46,12 @@ export async function POST(
       order: result.order,
       message: "Refund initiated via Razorpay.",
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Direct Refund Error]", error);
+    const parsed = resolveRefundHttpError(error, "Failed to initiate refund.");
     return NextResponse.json(
-      { error: error.message || "Failed to initiate refund." },
-      { status: 500 }
+      { error: parsed.message, code: parsed.code },
+      { status: parsed.statusCode }
     );
   }
 }
