@@ -387,14 +387,16 @@ export default function AdminRefundsPage() {
                       </td>
 
                       <td className="py-3.5 px-3 max-w-xs space-y-1">
-                        <p className="text-slate-700 line-clamp-2">{item.reason}</p>
+                        <p className="text-slate-700 line-clamp-2 break-words [overflow-wrap:anywhere]">
+                          {item.reason}
+                        </p>
                         {item.adminNote && (
-                          <p className="text-[11px] text-slate-500 italic">
+                          <p className="text-[11px] text-slate-500 italic break-words [overflow-wrap:anywhere]">
                             Note: {item.adminNote}
                           </p>
                         )}
                         {item.razorpayRefundId && (
-                          <p className="text-[10px] font-mono text-slate-500">
+                          <p className="text-[10px] font-mono text-slate-500 break-words [overflow-wrap:anywhere]">
                             ID: {item.razorpayRefundId}
                             {item.rrn ? ` • RRN: ${item.rrn}` : ""}
                           </p>
@@ -470,7 +472,7 @@ export default function AdminRefundsPage() {
                 <span className="text-slate-500 block mb-1">
                   Customer Reason:
                 </span>
-                <p className="text-slate-800 font-medium bg-white p-2.5 rounded-xl border border-slate-200/70">
+                <p className="text-slate-800 font-medium bg-white p-2.5 rounded-xl border border-slate-200/70 break-words [overflow-wrap:anywhere] whitespace-pre-wrap">
                   {reviewItem.reason}
                 </p>
               </div>

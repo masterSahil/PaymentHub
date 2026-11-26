@@ -7,7 +7,6 @@ import {
   getRefundStatusMeta,
 } from "@/lib/refund-status";
 import {
-  Printer,
   Check,
   Clock,
   XCircle,
@@ -188,38 +187,40 @@ interface DetailField {
 }
 
 function ReceiptDetailRow({ fields }: { fields: DetailField[] }) {
+  const gridColsClass =
+    fields.length >= 4
+      ? "md:grid-cols-4"
+      : fields.length === 3
+      ? "md:grid-cols-3"
+      : fields.length === 2
+      ? "md:grid-cols-2"
+      : "md:grid-cols-1";
+
   return (
-    <div className="flex flex-col sm:flex-row sm:flex-wrap md:flex-nowrap items-start md:items-center justify-between gap-4">
+    <div className={`grid grid-cols-1 sm:grid-cols-2 ${gridColsClass} gap-4`}>
       {fields.map((field, idx) => {
         const Icon = field.icon;
         return (
-          <React.Fragment key={field.label}>
-            {idx > 0 && (
-              <span
-                className="hidden md:block h-8 w-px bg-slate-200/80 shrink-0"
-                aria-hidden="true"
-              />
-            )}
-            <div className="flex items-start gap-2.5 min-w-0">
-              <Icon className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-slate-500">
-                  {field.label}
-                </p>
-                <p
-                  className={`text-[13px] font-semibold text-slate-900 mt-0.5 ${
-                    field.mono
-                      ? "font-mono break-all sm:break-normal"
-                      : field.breakAll
-                      ? "break-all sm:break-normal"
-                      : ""
-                  }`}
-                >
-                  {field.value}
-                </p>
-              </div>
+          <div
+            key={field.label}
+            className={`flex items-start gap-2.5 min-w-0 ${
+              idx > 0 ? "md:border-l md:border-slate-200/80 md:pl-4" : ""
+            }`}
+          >
+            <Icon className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-slate-500">
+                {field.label}
+              </p>
+              <p
+                className={`text-[13px] font-semibold text-slate-900 mt-0.5 break-words [overflow-wrap:anywhere] ${
+                  field.mono ? "font-mono" : ""
+                }`}
+              >
+                {field.value}
+              </p>
             </div>
-          </React.Fragment>
+          </div>
         );
       })}
     </div>
@@ -255,10 +256,6 @@ export default function ReceiptView({
   backHref = "/",
   isAdminView = false,
 }: ReceiptViewProps) {
-  const handlePrint = () => {
-    window.print();
-  };
-
   const statusLower = String(order.status || "").toLowerCase();
   const isPaid = statusLower === "paid" || statusLower === "succeeded";
   const isPartiallyRefunded = statusLower === "partially_refunded";
@@ -333,19 +330,14 @@ export default function ReceiptView({
           },
         ]
       : []),
-    ...(!isPaymentSettled && !isPending && details?.errorDescription
-      ? [
-          {
-            label: "Failure Reason",
-            value: details.errorCode
-              ? `${details.errorDescription} (${details.errorCode})`
-              : details.errorDescription,
-            icon: XCircle,
-            mono: false,
-          },
-        ]
-      : []),
   ];
+
+  const failureReasonText =
+    !isPaymentSettled && !isPending && details?.errorDescription
+      ? details.errorCode
+        ? `${details.errorDescription} (${details.errorCode})`
+        : details.errorDescription
+      : null;
 
   const customerFields: DetailField[] = [
     {
@@ -373,7 +365,7 @@ export default function ReceiptView({
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8">
       {/* Top Action Bar outside card */}
-      <div className="mb-4 flex items-center justify-between gap-4 print:hidden">
+      <div className="mb-4 flex items-center justify-between gap-4">
         <Link
           href={backHref}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-blue-600 transition-colors"
@@ -381,25 +373,16 @@ export default function ReceiptView({
           <ArrowLeft className="w-4 h-4" />
           <span>{isAdminView ? "Back to Orders" : "Back to Store"}</span>
         </Link>
-
-        <button
-          type="button"
-          onClick={handlePrint}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white transition-colors shadow-xs cursor-pointer"
-        >
-          <Printer className="w-3.5 h-3.5" />
-          <span>Print Receipt</span>
-        </button>
       </div>
 
       {/* Main Receipt Card */}
-      <div className="relative overflow-hidden rounded-[26px] border border-blue-100/90 bg-gradient-to-b from-[#f8fbff] via-white to-[#f2f7ff] shadow-[0_20px_60px_-18px_rgba(30,64,175,0.14)] text-slate-800 print:rounded-none print:border-none print:bg-white print:shadow-none">
+      <div className="relative overflow-hidden rounded-[26px] border border-blue-100/90 bg-gradient-to-b from-[#f8fbff] via-white to-[#f2f7ff] shadow-[0_20px_60px_-18px_rgba(30,64,175,0.14)] text-slate-800">
         {/* Decorative Top-Right & Bottom Waves matching design */}
         <svg
           aria-hidden="true"
           viewBox="0 0 900 220"
           preserveAspectRatio="none"
-          className="pointer-events-none absolute top-0 right-0 w-full h-44 opacity-80 print:hidden"
+          className="pointer-events-none absolute top-0 right-0 w-full h-44 opacity-80"
         >
           <path
             d="M420,0 C560,75 700,15 900,95 L900,0 Z"
@@ -417,7 +400,7 @@ export default function ReceiptView({
           aria-hidden="true"
           viewBox="0 0 900 120"
           preserveAspectRatio="none"
-          className="pointer-events-none absolute bottom-0 left-0 w-full h-24 opacity-90 print:hidden"
+          className="pointer-events-none absolute bottom-0 left-0 w-full h-24 opacity-90"
         >
           <path
             d="M0,75 C220,25 480,110 900,30 L900,120 L0,120 Z"
@@ -431,7 +414,7 @@ export default function ReceiptView({
           />
         </svg>
 
-        <div className="relative z-10 p-5 sm:p-8 lg:p-9 print:p-0">
+        <div className="relative z-10 p-5 sm:p-8 lg:p-9">
           {/* Hero Status Burst */}
           <div className="text-center pt-2 pb-6">
             <div className="relative inline-flex items-center justify-center mb-3.5">
@@ -479,7 +462,7 @@ export default function ReceiptView({
                 ? "Payment Pending"
                 : "Payment Failed / Incomplete"}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600 mt-1">
+            <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl mx-auto break-words [overflow-wrap:anywhere]">
               {isPaid
                 ? "Your order has been placed and payment is confirmed."
                 : isRefunded
@@ -633,6 +616,21 @@ export default function ReceiptView({
           {/* 3. Transaction & Payment Proof */}
           <ReceiptSection title="Transaction & Payment Proof" icon={CreditCard}>
             <ReceiptDetailRow fields={transactionFields} />
+            {failureReasonText && (
+              <div className="mt-3.5 pt-3.5 border-t border-slate-100">
+                <div className="flex items-start gap-2.5 rounded-xl bg-rose-50/75 border border-rose-200/75 px-3.5 py-2.5 min-w-0">
+                  <XCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-rose-700">
+                      Failure Reason
+                    </p>
+                    <p className="text-[13px] font-medium text-rose-950 mt-0.5 break-words [overflow-wrap:anywhere] whitespace-pre-wrap leading-relaxed">
+                      {failureReasonText}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </ReceiptSection>
 
           {/* 4. Customer Details */}
@@ -788,16 +786,18 @@ export default function ReceiptView({
                               </span>
                             </div>
 
-                            <p className="text-slate-700">{ref.reason}</p>
+                            <p className="text-slate-700 break-words [overflow-wrap:anywhere] whitespace-pre-wrap">
+                              {ref.reason}
+                            </p>
 
                             {ref.adminNote && (
-                              <p className="text-[11px] text-slate-500 italic">
+                              <p className="text-[11px] text-slate-500 italic break-words [overflow-wrap:anywhere] whitespace-pre-wrap">
                                 Admin note: {ref.adminNote}
                               </p>
                             )}
 
                             {(ref.razorpayRefundId || ref.rrn) && (
-                              <p className="text-[11px] font-mono text-slate-500">
+                              <p className="text-[11px] font-mono text-slate-500 break-words [overflow-wrap:anywhere]">
                                 {ref.razorpayRefundId
                                   ? `Refund ID: ${ref.razorpayRefundId}`
                                   : ""}
