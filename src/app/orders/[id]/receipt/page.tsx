@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import ReceiptView, { ReceiptData } from "@/components/ReceiptView";
 import { ReceiptSkeleton } from "@/components/Skeletons";
 import { useAuth } from "@/context/AuthContext";
+import { getErrorMessage } from "@/lib/utils";
 import { AlertCircle } from "lucide-react";
 import Link from "next/link";
 
@@ -18,29 +19,34 @@ export default function OrderReceiptPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchReceipt = useCallback(async () => {
-    if (!orderId) return;
-    try {
-      const res = await fetch(`/api/orders/${orderId}/receipt`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (data.order) {
-        setOrder(data.order);
-        setError(null);
-      } else {
-        setError(data.error || "Order not found");
-      }
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [orderId]);
-
   useEffect(() => {
-    fetchReceipt();
-  }, [fetchReceipt]);
+    if (!orderId) return;
+    let active = true;
+
+    fetch(`/api/orders/${orderId}/receipt`, {
+      cache: "no-store",
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        if (data.order) {
+          setOrder(data.order);
+          setError(null);
+        } else {
+          setError(data.error || "Order not found");
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) setError(getErrorMessage(err, "Could not retrieve receipt"));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [orderId]);
 
   if (loading) {
     return <ReceiptSkeleton />;

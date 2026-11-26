@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
+import { getErrorMessage } from "@/lib/utils";
 import { Lock, Mail, ArrowRight, Loader2 } from "lucide-react";
 
 export default function LoginPage() {
@@ -67,8 +68,8 @@ export default function LoginPage() {
         router.push("/");
       }
       router.refresh();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Login failed."));
     } finally {
       setLoading(false);
     }
@@ -170,7 +171,7 @@ export default function LoginPage() {
         </form>
 
         <div className="text-center mt-6 text-xs text-slate-500">
-          Don't have an account?{" "}
+          Don&apos;t have an account?{" "}
           <Link href="/register" className="font-semibold text-blue-600 hover:underline">
             Register here
           </Link>

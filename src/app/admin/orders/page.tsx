@@ -15,15 +15,50 @@ import {
 import {
   computeClientRefundSummary,
   getOrderStatusMeta,
+  type ClientRefundLike,
 } from "@/lib/refund-status";
-import { formatINR } from "@/lib/utils";
+import { formatINR, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 const PAGE_LIMIT = 10;
 
+interface AdminOrderRow {
+  id: string;
+  invoiceNumber: string;
+  amount: number;
+  refundedAmount?: number | null;
+  status: string;
+  razorpayOrderId?: string | null;
+  createdAt: string;
+  user?: { name?: string };
+  product?: { title?: string };
+  refunds?: ClientRefundLike[];
+}
+
+type RefundDrawerOrder = AdminOrderRow & { _remaining: number };
+
+async function fetchAdminOrdersData(
+  page: number,
+  search: string,
+  signal?: AbortSignal
+) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(PAGE_LIMIT),
+  });
+  if (search) {
+    params.set("search", search);
+  }
+  const res = await fetch(`/api/admin/orders?${params.toString()}`, {
+    signal,
+    cache: "no-store",
+  });
+  return res.json();
+}
+
 export default function AdminOrdersPage() {
-  const [orders, setOrders] = useState<any[]>([]);
+  const [orders, setOrders] = useState<AdminOrderRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -36,7 +71,7 @@ export default function AdminOrdersPage() {
   });
 
   // Direct Refund Drawer state
-  const [refundOrder, setRefundOrder] = useState<any | null>(null);
+  const [refundOrder, setRefundOrder] = useState<RefundDrawerOrder | null>(null);
   const [refundAmount, setRefundAmount] = useState("");
   const [refundSpeed, setRefundSpeed] = useState<"normal" | "optimum">("normal");
   const [refundReason, setRefundReason] = useState("");
@@ -59,20 +94,8 @@ export default function AdminOrdersPage() {
   }, [search]);
 
   const fetchOrders = useCallback(async () => {
-    setLoading(true);
-    const params = new URLSearchParams({
-      page: String(page),
-      limit: String(PAGE_LIMIT),
-    });
-    if (debouncedSearch) {
-      params.set("search", debouncedSearch);
-    }
-
     try {
-      const res = await fetch(`/api/admin/orders?${params.toString()}`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
+      const data = await fetchAdminOrdersData(page, debouncedSearch);
       if (Array.isArray(data.orders)) setOrders(data.orders);
       if (data.pagination) setPagination(data.pagination);
     } catch (err) {
@@ -83,13 +106,30 @@ export default function AdminOrdersPage() {
   }, [page, debouncedSearch]);
 
   useEffect(() => {
-    fetchOrders();
-  }, [fetchOrders]);
+    const controller = new AbortController();
+    fetchAdminOrdersData(page, debouncedSearch, controller.signal)
+      .then((data) => {
+        if (Array.isArray(data.orders)) setOrders(data.orders);
+        if (data.pagination) setPagination(data.pagination);
+      })
+      .catch((err: unknown) => {
+        const isAbort = err instanceof Error && err.name === "AbortError";
+        if (!isAbort) {
+          console.error("[Admin Orders Fetch Error]", err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [page, debouncedSearch]);
 
-  const openDirectRefundDrawer = (order: any) => {
+  const openDirectRefundDrawer = (order: AdminOrderRow) => {
     const summary = computeClientRefundSummary(
       Number(order.amount),
-      order.refundedAmount,
+      order.refundedAmount ?? 0,
       order.refunds || []
     );
     setRefundOrder({ ...order, _remaining: summary.remainingRefundable });
@@ -144,8 +184,8 @@ export default function AdminOrdersPage() {
       setToast(data.message || "Refund initiated via Razorpay.");
       setRefundOrder(null);
       await fetchOrders();
-    } catch (err: any) {
-      setRefundError(err.message || "Network error initiating refund.");
+    } catch (err: unknown) {
+      setRefundError(getErrorMessage(err, "Network error initiating refund."));
     } finally {
       setRefundSubmitting(false);
     }
@@ -165,8 +205,8 @@ export default function AdminOrdersPage() {
       }
       setToast(data.message || "Order synced with Razorpay.");
       await fetchOrders();
-    } catch (err: any) {
-      setToast(err.message || "Network error syncing order.");
+    } catch (err: unknown) {
+      setToast(getErrorMessage(err, "Network error syncing order."));
     }
   };
 
@@ -244,7 +284,7 @@ export default function AdminOrdersPage() {
                   const statusMeta = getOrderStatusMeta(order.status);
                   const refundSummary = computeClientRefundSummary(
                     Number(order.amount),
-                    order.refundedAmount,
+                    order.refundedAmount ?? 0,
                     order.refunds || []
                   );
                   const canDirectRefund =
@@ -343,7 +383,10 @@ export default function AdminOrdersPage() {
             <button
               type="button"
               disabled={pagination.page <= 1 || loading}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              onClick={() => {
+                setLoading(true);
+                setPage((p) => Math.max(1, p - 1));
+              }}
               className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
             >
               Prev
@@ -354,7 +397,12 @@ export default function AdminOrdersPage() {
                   key={pageNum}
                   type="button"
                   disabled={loading}
-                  onClick={() => setPage(pageNum)}
+                  onClick={() => {
+                    if (pageNum !== page) {
+                      setLoading(true);
+                      setPage(pageNum);
+                    }
+                  }}
                   className={`px-2.5 py-1 rounded font-bold cursor-pointer ${
                     pageNum === pagination.page
                       ? "bg-blue-600 text-white"
@@ -368,9 +416,10 @@ export default function AdminOrdersPage() {
             <button
               type="button"
               disabled={pagination.page >= pagination.totalPages || loading}
-              onClick={() =>
-                setPage((p) => Math.min(pagination.totalPages, p + 1))
-              }
+              onClick={() => {
+                setLoading(true);
+                setPage((p) => Math.min(pagination.totalPages, p + 1));
+              }}
               className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
             >
               Next

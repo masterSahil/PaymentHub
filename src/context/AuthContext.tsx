@@ -37,8 +37,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshAuth();
-  }, [refreshAuth]);
+    let active = true;
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (active) setUser(data.user || null);
+      })
+      .catch((err) => {
+        console.error("[AuthContext Fetch Error]", err);
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <AuthContext.Provider value={{ user, loading, setUser, refreshAuth }}>

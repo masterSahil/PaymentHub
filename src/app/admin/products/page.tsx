@@ -5,6 +5,8 @@ import { Search, Plus, Edit2, Trash2, Loader2, Package, AlertTriangle } from "lu
 import { ProductGridSkeleton } from "@/components/Skeletons";
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
+import type { ProductItem } from "@/components/ProductCard";
+import { getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -33,13 +35,13 @@ const EMPTY_FORM: ProductFormState = {
 const CATEGORIES = ["Hardware", "Software", "Furniture", "Accessories"];
 
 export default function AdminProductsPage() {
-  const [products, setProducts] = useState<any[]>([]);
+  const [products, setProducts] = useState<ProductItem[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
 
   // Drawer state (null = closed, "create" = new product, object = edit product)
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<any | null>(null);
+  const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{
@@ -51,7 +53,7 @@ export default function AdminProductsPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   // Delete confirmation modal state
-  const [deletingProduct, setDeletingProduct] = useState<any | null>(null);
+  const [deletingProduct, setDeletingProduct] = useState<ProductItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
 
@@ -70,7 +72,21 @@ export default function AdminProductsPage() {
   };
 
   useEffect(() => {
-    loadProducts();
+    let active = true;
+    fetch("/api/products")
+      .then((res) => res.json())
+      .then((data) => {
+        if (active && Array.isArray(data.products)) {
+          setProducts(data.products);
+        }
+      })
+      .catch((err) => console.error("[Admin Products Fetch Error]", err))
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const openCreateDrawer = () => {
@@ -80,7 +96,7 @@ export default function AdminProductsPage() {
     setDrawerOpen(true);
   };
 
-  const openEditDrawer = (product: any) => {
+  const openEditDrawer = (product: ProductItem) => {
     setEditingProduct(product);
     setForm({
       title: product.title || "",
@@ -177,8 +193,8 @@ export default function AdminProductsPage() {
       await loadProducts();
       setDrawerOpen(false);
       setEditingProduct(null);
-    } catch (err: any) {
-      setFormError(err.message || "Something went wrong while saving.");
+    } catch (err: unknown) {
+      setFormError(getErrorMessage(err, "Something went wrong while saving."));
     } finally {
       setSaving(false);
     }
@@ -201,8 +217,8 @@ export default function AdminProductsPage() {
 
       setProducts((prev) => prev.filter((p) => (p.id || p._id) !== targetId));
       setDeletingProduct(null);
-    } catch (err: any) {
-      setPageError(err.message || "Failed to delete product.");
+    } catch (err: unknown) {
+      setPageError(getErrorMessage(err, "Failed to delete product."));
       setDeletingProduct(null);
     } finally {
       setDeleting(false);

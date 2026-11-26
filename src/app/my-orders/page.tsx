@@ -42,6 +42,18 @@ function getPageItems(currentPage: number, totalPages: number): Array<number | "
   return items;
 }
 
+async function fetchMyOrdersData(page: number, signal?: AbortSignal) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(PAGE_LIMIT),
+  });
+  const res = await fetch(`/api/orders/my-orders?${params.toString()}`, {
+    signal,
+    cache: "no-store",
+  });
+  return res.json();
+}
+
 export default function MyReceiptsPage() {
   const [orders, setOrders] = useState<ReceiptOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,41 +74,43 @@ export default function MyReceiptsPage() {
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const fetchOrders = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    const params = new URLSearchParams({
-      page: String(page),
-      limit: String(PAGE_LIMIT),
-    });
-
+  const fetchOrders = useCallback(async () => {
     try {
-      const res = await fetch(`/api/orders/my-orders?${params.toString()}`, {
-        signal,
-        cache: "no-store",
-      });
-      const data = await res.json();
+      const data = await fetchMyOrdersData(page);
       if (Array.isArray(data.orders)) setOrders(data.orders);
       if (data.pagination) setPagination(data.pagination);
-    } catch (err: any) {
-      if (err?.name !== "AbortError") {
-        console.error("[My Orders Fetch Error]", err);
-      }
+    } catch (err) {
+      console.error("[My Orders Fetch Error]", err);
     } finally {
-      if (!signal?.aborted) {
-        setLoading(false);
-      }
+      setLoading(false);
     }
   }, [page]);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchOrders(controller.signal);
+    fetchMyOrdersData(page, controller.signal)
+      .then((data) => {
+        if (Array.isArray(data.orders)) setOrders(data.orders);
+        if (data.pagination) setPagination(data.pagination);
+      })
+      .catch((err: unknown) => {
+        const isAbort = err instanceof Error && err.name === "AbortError";
+        if (!isAbort) {
+          console.error("[My Orders Fetch Error]", err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
     return () => controller.abort();
-  }, [fetchOrders]);
+  }, [page]);
 
   const handlePageChange = (nextPage: number) => {
     const clamped = Math.max(1, Math.min(pagination.totalPages, nextPage));
     if (clamped === page) return;
+    setLoading(true);
     setPage(clamped);
   };
 

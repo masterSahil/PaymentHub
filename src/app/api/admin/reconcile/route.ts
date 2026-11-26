@@ -5,6 +5,7 @@ import {
   reconcileOrderWithRazorpay,
   runBatchReconciliation,
 } from "@/lib/reconcile";
+import { getErrorMessage } from "@/lib/utils";
 
 /**
  * ==============================================================================
@@ -68,10 +69,10 @@ export async function GET() {
       pendingRefunds,
       recentWebhookLogs,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Reconcile GET Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to load reconciliation data." },
+      { error: getErrorMessage(error, "Failed to load reconciliation data.") },
       { status: 500 }
     );
   }
@@ -111,14 +112,14 @@ export async function POST(req: NextRequest) {
       mode: "batch",
       summary,
       message:
-        changedCount > 0
-          ? `Synced ${summary.ordersChecked} orders: ${summary.ordersUpdatedToPaid} marked Paid, ${summary.ordersUpdatedToFailed} marked Failed, ${summary.refundsSettled} refunds settled.`
+        changedCount > 0 || summary.outcomes.length > 0
+          ? `Synced ${summary.ordersChecked} orders: ${summary.ordersUpdatedToPaid} marked Paid, ${summary.ordersUpdatedToFailed} marked Failed, ${summary.refundsSettled} refunds settled, ${summary.dashboardRefundsImported} refunds imported.`
           : `Checked ${summary.ordersChecked} orders and ${summary.refundsChecked} pending refunds — all records match Razorpay.`,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Reconcile POST Error]", error);
     return NextResponse.json(
-      { error: error.message || "Reconciliation failed." },
+      { error: getErrorMessage(error, "Reconciliation failed.") },
       { status: 500 }
     );
   }

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { signToken, AUTH_COOKIE_NAME } from "@/lib/auth";
+import { setAuthCookie, signToken } from "@/lib/auth";
+import { getErrorMessage } from "@/lib/utils";
 
 export async function POST(req: NextRequest) {
   try {
@@ -52,19 +53,13 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    response.cookies.set(AUTH_COOKIE_NAME, token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 7 * 24 * 60 * 60,
-      path: "/",
-    });
+    setAuthCookie(response, token);
 
     return response;
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Login Error]", error);
     return NextResponse.json(
-      { error: error.message || "Login failed." },
+      { error: getErrorMessage(error, "Login failed.") },
       { status: 500 }
     );
   }

@@ -1,7 +1,12 @@
 import crypto from "crypto";
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { createRazorpayRefund, extractRazorpayError } from "@/lib/razorpay";
+import {
+  createRazorpayRefund,
+  extractAcquirerRrn,
+  extractRazorpayError,
+  mapRazorpayRefundStatus,
+  type RazorpayRefundEntity,
+} from "@/lib/razorpay";
 
 const MAX_RAZORPAY_RECEIPT_LENGTH = 40;
 
@@ -31,12 +36,157 @@ export function resolveRefundHttpError(
   return extractRazorpayError(error, fallbackMessage);
 }
 
-function toPaise(amountInInr: number): number {
+export function toPaise(amountInInr: number): number {
   return Math.round(Number(amountInInr || 0) * 100);
 }
 
-function fromPaise(paise: number): number {
+export function fromPaise(paise: number): number {
   return Number((paise / 100).toFixed(2));
+}
+
+export interface UpsertRazorpayRefundOptions {
+  orderId: string;
+  userId: string | null;
+  paymentId: string | null;
+  rzpRefund: RazorpayRefundEntity;
+  statusOverride?: "processed" | "failed" | "pending";
+  defaultReason?: string;
+  defaultCurrency?: string;
+}
+
+/**
+ * Creates or updates a local Refund record from a Razorpay refund entity
+ * (used by both Razorpay webhooks and payment reconciliation).
+ */
+export async function upsertRazorpayRefundRecord(
+  options: UpsertRazorpayRefundOptions
+): Promise<"settled" | "failed" | "updated" | "imported" | "unchanged"> {
+  const {
+    orderId,
+    userId,
+    paymentId,
+    rzpRefund,
+    statusOverride,
+    defaultReason = "Synced from Razorpay Dashboard",
+    defaultCurrency = "INR",
+  } = options;
+
+  const internalRefundId =
+    typeof rzpRefund?.notes?.internalRefundId === "string"
+      ? rzpRefund.notes.internalRefundId
+      : null;
+
+  let existing = rzpRefund?.id
+    ? await prisma.refund.findUnique({
+        where: { razorpayRefundId: rzpRefund.id },
+      })
+    : null;
+
+  if (!existing && internalRefundId) {
+    const byInternalId = await prisma.refund.findUnique({
+      where: { id: internalRefundId },
+    });
+    if (byInternalId && byInternalId.orderId === orderId) {
+      existing = byInternalId;
+    }
+  }
+
+  const nextStatus = statusOverride ?? mapRazorpayRefundStatus(rzpRefund.status);
+  const rrn = extractAcquirerRrn(rzpRefund.acquirer_data);
+  const amountInr = fromPaise(Math.round(Number(rzpRefund.amount) || 0));
+
+  if (!existing) {
+    if (!rzpRefund?.id || amountInr <= 0) return "unchanged";
+    const noteReason =
+      typeof rzpRefund.notes?.reason === "string" && rzpRefund.notes.reason.trim()
+        ? rzpRefund.notes.reason
+        : defaultReason;
+
+    await prisma.refund.create({
+      data: {
+        orderId,
+        userId,
+        razorpayRefundId: rzpRefund.id,
+        razorpayPaymentId: paymentId,
+        amount: amountInr,
+        currency: rzpRefund.currency || defaultCurrency,
+        speedRequested: rzpRefund.speed_requested || "normal",
+        speedProcessed: rzpRefund.speed_processed || null,
+        status: nextStatus,
+        reason: noteReason,
+        rrn,
+        requestedBy: "admin",
+        processedAt: nextStatus === "processed" ? new Date() : null,
+      },
+    });
+    return "imported";
+  }
+
+  const nextRazorpayRefundId = existing.razorpayRefundId || rzpRefund.id || null;
+  const nextSpeedProcessed = rzpRefund.speed_processed || existing.speedProcessed;
+  const nextRrn = rrn || existing.rrn;
+
+  const changed =
+    existing.razorpayRefundId !== nextRazorpayRefundId ||
+    existing.status !== nextStatus ||
+    existing.rrn !== nextRrn ||
+    existing.speedProcessed !== nextSpeedProcessed;
+
+  if (!changed) return "unchanged";
+
+  await prisma.refund.update({
+    where: { id: existing.id },
+    data: {
+      razorpayRefundId: nextRazorpayRefundId,
+      status: nextStatus,
+      speedProcessed: nextSpeedProcessed,
+      rrn: nextRrn,
+      processedAt:
+        nextStatus === "processed"
+          ? existing.processedAt || new Date()
+          : existing.processedAt,
+    },
+  });
+
+  if (existing.status !== "processed" && nextStatus === "processed") {
+    return "settled";
+  }
+  if (existing.status !== "failed" && nextStatus === "failed") {
+    return "failed";
+  }
+  return "updated";
+}
+
+/**
+ * Checks if an Order's stored refundedAmount/status has drifted from its processed Refund rows.
+ */
+export function hasOrderRefundDrift(order: {
+  status: string;
+  amount: number;
+  refundedAmount?: number | null;
+  refunds: Array<{ amount: number; status: string }>;
+}): boolean {
+  if (
+    order.status !== "paid" &&
+    order.status !== "partially_refunded" &&
+    order.status !== "refunded"
+  ) {
+    return false;
+  }
+
+  const processedPaise = order.refunds
+    .filter((r) => r.status === "processed")
+    .reduce((sum, r) => sum + toPaise(Number(r.amount || 0)), 0);
+  const storedRefundedPaise = toPaise(Number(order.refundedAmount || 0));
+  const orderPaise = toPaise(Number(order.amount || 0));
+
+  return (
+    storedRefundedPaise !== processedPaise ||
+    (order.status === "paid" && processedPaise > 0) ||
+    (order.status === "refunded" && orderPaise > 0 && processedPaise < orderPaise) ||
+    (order.status === "partially_refunded" &&
+      (processedPaise <= 0 || (orderPaise > 0 && processedPaise >= orderPaise)))
+  );
 }
 
 /**
@@ -160,7 +310,7 @@ export async function executeRazorpayRefundForOrder(params: ExecuteRefundParams)
   const amount = fromPaise(amountPaise);
 
   // Phase 1: Acquire a row-level lock on the order and reserve the refund amount atomically
-  const reservation = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+  const reservation = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT id FROM "orders" WHERE id = ${params.orderId} FOR UPDATE`;
 
     const order = await tx.order.findUnique({
@@ -322,14 +472,8 @@ export async function executeRazorpayRefundForOrder(params: ExecuteRefundParams)
   }
 
   // Phase 3: Persist authoritative Razorpay refund details and sync order totals
-  const acquirer = (rzpRefund.acquirer_data || {}) as Record<string, unknown>;
-  const rrn = acquirer.rrn || acquirer.arn || acquirer.utr || null;
-  const rzpStatus =
-    rzpRefund.status === "processed"
-      ? "processed"
-      : rzpRefund.status === "failed"
-      ? "failed"
-      : "pending";
+  const rrn = extractAcquirerRrn(rzpRefund.acquirer_data);
+  const rzpStatus = mapRazorpayRefundStatus(rzpRefund.status);
   const processedAt = rzpStatus === "processed" ? new Date() : null;
 
   const savedRefund = await prisma.refund.update({
@@ -339,7 +483,7 @@ export async function executeRazorpayRefundForOrder(params: ExecuteRefundParams)
       razorpayPaymentId: reservation.order.razorpayPaymentId,
       speedProcessed: rzpRefund.speed_processed || null,
       status: rzpStatus,
-      rrn: rrn ? String(rrn) : null,
+      rrn,
       processedAt,
     },
   });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import { getErrorMessage } from "@/lib/utils";
 
 export async function GET(req: NextRequest) {
   try {
@@ -44,13 +45,16 @@ export async function GET(req: NextRequest) {
 
     const summary = {
       total: allRefunds.length,
-      requested: allRefunds.filter((r: any) => r.status === "requested").length,
-      processed: allRefunds.filter((r: any) => r.status === "processed").length,
-      rejected: allRefunds.filter((r: any) => r.status === "rejected").length,
+      requested: allRefunds.filter((r: { status: string }) => r.status === "requested").length,
+      processed: allRefunds.filter((r: { status: string }) => r.status === "processed").length,
+      rejected: allRefunds.filter((r: { status: string }) => r.status === "rejected").length,
       totalRefundedAmount: Number(
         allRefunds
-          .filter((r: any) => r.status === "processed")
-          .reduce((sum: number, r: any) => sum + Number(r.amount || 0), 0)
+          .filter((r: { status: string }) => r.status === "processed")
+          .reduce(
+            (sum: number, r: { amount: number }) => sum + Number(r.amount || 0),
+            0
+          )
           .toFixed(2)
       ),
     };
@@ -60,9 +64,12 @@ export async function GET(req: NextRequest) {
       refunds,
       summary,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Refunds GET Error]", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to load refunds.") },
+      { status: 500 }
+    );
   }
 }
 

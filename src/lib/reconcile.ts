@@ -1,12 +1,19 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   buildRazorpayFailureDetails,
   buildRazorpayPaymentDetails,
   fetchRazorpayOrderPayments,
-  fetchRazorpayRefund,
   getRazorpayClient,
+  type RazorpayPaymentEntity,
+  type RazorpayRefundEntity,
 } from "@/lib/razorpay";
-import { syncOrderRefundTotals } from "@/lib/refunds";
+import {
+  hasOrderRefundDrift,
+  syncOrderRefundTotals,
+  upsertRazorpayRefundRecord,
+} from "@/lib/refunds";
+import { getErrorMessage } from "@/lib/utils";
 
 export interface ReconcileOrderOutcome {
   orderId: string;
@@ -25,95 +32,6 @@ export interface ReconcileBatchSummary {
   dashboardRefundsImported: number;
   errors: string[];
   outcomes: ReconcileOrderOutcome[];
-}
-
-function extractRrn(acquirerData?: Record<string, any> | null): string | null {
-  if (!acquirerData) return null;
-  return acquirerData.rrn || acquirerData.arn || acquirerData.utr || null;
-}
-
-async function syncRazorpayRefundRecord(
-  orderId: string,
-  userId: string | null,
-  paymentId: string | null,
-  rzpRefund: any
-): Promise<"settled" | "failed" | "imported" | "unchanged"> {
-  const internalRefundId =
-    typeof rzpRefund?.notes?.internalRefundId === "string"
-      ? rzpRefund.notes.internalRefundId
-      : null;
-
-  let existing = rzpRefund?.id
-    ? await prisma.refund.findUnique({
-        where: { razorpayRefundId: rzpRefund.id },
-      })
-    : null;
-
-  if (!existing && internalRefundId) {
-    const byInternalId = await prisma.refund.findUnique({
-      where: { id: internalRefundId },
-    });
-    if (byInternalId && byInternalId.orderId === orderId) {
-      existing = byInternalId;
-    }
-  }
-
-  const nextStatus =
-    rzpRefund.status === "processed"
-      ? "processed"
-      : rzpRefund.status === "failed"
-      ? "failed"
-      : "pending";
-  const rrn = extractRrn(rzpRefund.acquirer_data);
-  const amountInr = Number(((Number(rzpRefund.amount) || 0) / 100).toFixed(2));
-
-  if (!existing) {
-    if (!rzpRefund?.id || amountInr <= 0) return "unchanged";
-    await prisma.refund.create({
-      data: {
-        orderId,
-        userId,
-        razorpayRefundId: rzpRefund.id,
-        razorpayPaymentId: paymentId,
-        amount: amountInr,
-        currency: rzpRefund.currency || "INR",
-        speedRequested: rzpRefund.speed_requested || "normal",
-        speedProcessed: rzpRefund.speed_processed || null,
-        status: nextStatus,
-        reason: rzpRefund.notes?.reason || "Synced from Razorpay Dashboard",
-        rrn,
-        requestedBy: "admin",
-        processedAt: nextStatus === "processed" ? new Date() : null,
-      },
-    });
-    return "imported";
-  }
-
-  const changed =
-    existing.razorpayRefundId !== rzpRefund.id ||
-    existing.status !== nextStatus ||
-    existing.rrn !== rrn ||
-    existing.speedProcessed !== (rzpRefund.speed_processed || existing.speedProcessed);
-
-  if (!changed) return "unchanged";
-
-  await prisma.refund.update({
-    where: { id: existing.id },
-    data: {
-      razorpayRefundId: existing.razorpayRefundId || rzpRefund.id,
-      status: nextStatus,
-      speedProcessed: rzpRefund.speed_processed || existing.speedProcessed,
-      rrn: rrn || existing.rrn,
-      processedAt:
-        nextStatus === "processed"
-          ? existing.processedAt || new Date()
-          : existing.processedAt,
-    },
-  });
-
-  if (nextStatus === "processed") return "settled";
-  if (nextStatus === "failed") return "failed";
-  return "unchanged";
 }
 
 /**
@@ -143,11 +61,13 @@ export async function reconcileOrderWithRazorpay(orderId: string): Promise<{
     (order.status === "pending" || order.status === "failed") &&
     order.razorpayOrderId
   ) {
-    const paymentsRes: any = await fetchRazorpayOrderPayments(order.razorpayOrderId);
-    const items: any[] = Array.isArray(paymentsRes?.items) ? paymentsRes.items : [];
+    const paymentsRes = (await fetchRazorpayOrderPayments(
+      order.razorpayOrderId
+    )) as unknown as { items?: RazorpayPaymentEntity[] };
+    const items = Array.isArray(paymentsRes?.items) ? paymentsRes.items : [];
 
     const captured = items.find((p) => p.status === "captured");
-    if (captured) {
+    if (captured?.id) {
       capturedPaymentId = captured.id;
       const paymentDetails = buildRazorpayPaymentDetails(
         captured,
@@ -158,7 +78,7 @@ export async function reconcileOrderWithRazorpay(orderId: string): Promise<{
         data: {
           status: "paid",
           razorpayPaymentId: captured.id,
-          paymentDetails: paymentDetails as any,
+          paymentDetails: paymentDetails as unknown as Prisma.InputJsonValue,
         },
       });
       orderAction = "updated_to_paid";
@@ -177,11 +97,11 @@ export async function reconcileOrderWithRazorpay(orderId: string): Promise<{
           data: {
             status: "failed",
             razorpayPaymentId: latestFailed.id || order.razorpayPaymentId,
-            paymentDetails: failureDetails as any,
+            paymentDetails: failureDetails as unknown as Prisma.InputJsonValue,
           },
         });
         orderAction = "updated_to_failed";
-        detail = `Marked failed from Razorpay payment ${latestFailed.id}.`;
+        detail = `Marked failed from Razorpay payment ${latestFailed.id || "attempt"}.`;
       }
     }
   }
@@ -194,30 +114,39 @@ export async function reconcileOrderWithRazorpay(orderId: string): Promise<{
 
   if (capturedPaymentId) {
     const client = getRazorpayClient();
-    const rzpRefundsRes = await client.payments.fetchMultipleRefund(
+    const rzpRefundsRes = (await client.payments.fetchMultipleRefund(
       capturedPaymentId,
       { count: 50 }
-    );
+    )) as unknown as { items?: RazorpayRefundEntity[] };
     const rzpItems = Array.isArray(rzpRefundsRes?.items) ? rzpRefundsRes.items : [];
 
     for (const rzpRefund of rzpItems) {
-      const syncResult = await syncRazorpayRefundRecord(
-        order.id,
-        order.userId,
-        capturedPaymentId,
-        rzpRefund
-      );
+      const syncResult = await upsertRazorpayRefundRecord({
+        orderId: order.id,
+        userId: order.userId,
+        paymentId: capturedPaymentId,
+        rzpRefund,
+        defaultReason: "Synced from Razorpay Dashboard",
+        defaultCurrency: order.currency || "INR",
+      });
       if (syncResult === "settled") {
         refundsSettled += 1;
         shouldResyncTotals = true;
       } else if (syncResult === "failed") {
         refundsFailed += 1;
         shouldResyncTotals = true;
+      } else if (syncResult === "updated") {
+        shouldResyncTotals = true;
       } else if (syncResult === "imported") {
         dashboardRefundsImported += 1;
         shouldResyncTotals = true;
       }
     }
+  }
+
+  // Also heal local Order.refundedAmount/status drift if Order totals disagree with processed Refund rows
+  if (!shouldResyncTotals && hasOrderRefundDrift(order)) {
+    shouldResyncTotals = true;
   }
 
   if (shouldResyncTotals) {
@@ -257,39 +186,83 @@ export async function runBatchReconciliation(): Promise<ReconcileBatchSummary> {
     outcomes: [],
   };
 
-  const [pendingOrders, pendingRefunds, recentPaidOrders] = await Promise.all([
-    prisma.order.findMany({
-      where: {
-        status: "pending",
-        razorpayOrderId: { not: null },
-      },
-      select: { id: true, invoiceNumber: true },
-      orderBy: { createdAt: "desc" },
-      take: 40,
-    }),
-    prisma.refund.findMany({
-      where: {
-        status: "pending",
-        razorpayRefundId: { not: null },
-      },
-      select: { id: true, orderId: true, razorpayRefundId: true },
-      orderBy: { createdAt: "desc" },
-      take: 40,
-    }),
-    prisma.order.findMany({
-      where: {
-        status: { in: ["paid", "partially_refunded"] },
-        razorpayPaymentId: { not: null },
-      },
-      select: { id: true, invoiceNumber: true },
-      orderBy: { createdAt: "desc" },
-      take: 25,
-    }),
-  ]);
+  const [pendingOrders, openOrDriftedRefunds, recentPaidOrders, refundedOrders] =
+    await Promise.all([
+      prisma.order.findMany({
+        where: {
+          status: "pending",
+          razorpayOrderId: { not: null },
+        },
+        select: { id: true, invoiceNumber: true },
+        orderBy: { createdAt: "desc" },
+        take: 40,
+      }),
+      prisma.refund.findMany({
+        where: {
+          OR: [
+            { status: "pending" },
+            {
+              razorpayRefundId: { not: null },
+              status: { notIn: ["processed", "failed"] },
+            },
+          ],
+        },
+        select: {
+          id: true,
+          orderId: true,
+          razorpayRefundId: true,
+          order: { select: { invoiceNumber: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 40,
+      }),
+      prisma.order.findMany({
+        where: {
+          status: { in: ["paid", "partially_refunded"] },
+          razorpayPaymentId: { not: null },
+        },
+        select: { id: true, invoiceNumber: true },
+        orderBy: { createdAt: "desc" },
+        take: 25,
+      }),
+      prisma.order.findMany({
+        where: {
+          status: "refunded",
+          razorpayPaymentId: { not: null },
+        },
+        select: {
+          id: true,
+          invoiceNumber: true,
+          status: true,
+          amount: true,
+          refundedAmount: true,
+          refunds: {
+            select: { amount: true, status: true },
+          },
+        },
+        orderBy: { updatedAt: "desc" },
+        take: 50,
+      }),
+    ]);
 
   const orderIdsToSync = new Map<string, string>();
   for (const o of [...pendingOrders, ...recentPaidOrders]) {
     orderIdsToSync.set(o.id, o.invoiceNumber);
+  }
+
+  // Only reconcile "refunded" orders if DB refund records don't match Order totals (e.g. deleted/altered refund row)
+  for (const o of refundedOrders) {
+    if (hasOrderRefundDrift(o)) {
+      orderIdsToSync.set(o.id, o.invoiceNumber);
+    }
+  }
+
+  // Ensure any order with an open/pending or non-terminal Razorpay refund is also reconciled via its Order
+  for (const refund of openOrDriftedRefunds) {
+    summary.refundsChecked += 1;
+    if (!orderIdsToSync.has(refund.orderId) && refund.order?.invoiceNumber) {
+      orderIdsToSync.set(refund.orderId, refund.order.invoiceNumber);
+    }
   }
 
   for (const [orderId, invoiceNumber] of orderIdsToSync.entries()) {
@@ -307,38 +280,9 @@ export async function runBatchReconciliation(): Promise<ReconcileBatchSummary> {
       if (res.outcome.action !== "unchanged") {
         summary.outcomes.push(res.outcome);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(`[Reconcile Order Error] ${invoiceNumber}:`, err);
-      summary.errors.push(`${invoiceNumber}: ${err.message || "Sync failed"}`);
-    }
-  }
-
-  // Fallback check on any standalone pending refund whose order wasn't in the top 25 paid orders
-  for (const refund of pendingRefunds) {
-    summary.refundsChecked += 1;
-    if (orderIdsToSync.has(refund.orderId) || !refund.razorpayRefundId) {
-      continue;
-    }
-    try {
-      const rzpRefund = await fetchRazorpayRefund(refund.razorpayRefundId);
-      const syncResult = await syncRazorpayRefundRecord(
-        refund.orderId,
-        null,
-        null,
-        rzpRefund
-      );
-      if (syncResult === "settled") {
-        summary.refundsSettled += 1;
-        await syncOrderRefundTotals(refund.orderId);
-      } else if (syncResult === "failed") {
-        summary.refundsFailed += 1;
-        await syncOrderRefundTotals(refund.orderId);
-      }
-    } catch (err: any) {
-      console.error(`[Reconcile Refund Error] ${refund.razorpayRefundId}:`, err);
-      summary.errors.push(
-        `Refund ${refund.razorpayRefundId}: ${err.message || "Sync failed"}`
-      );
+      summary.errors.push(`${invoiceNumber}: ${getErrorMessage(err, "Sync failed")}`);
     }
   }
 

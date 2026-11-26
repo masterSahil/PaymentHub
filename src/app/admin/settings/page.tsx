@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ShieldCheck, Database, CreditCard } from "lucide-react";
+import { Database, CreditCard } from "lucide-react";
 
 export default function AdminSettingsPage() {
   return (

@@ -4,7 +4,7 @@ import React, { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CardSkeleton } from "@/components/Skeletons";
-import { Check, Clock, XCircle, AlertTriangle, Download, ArrowLeft, RefreshCw, Home } from "lucide-react";
+import { Check, Clock, XCircle, AlertTriangle, Download, RefreshCw, Home } from "lucide-react";
 
 function ResultContent() {
   const searchParams = useSearchParams();

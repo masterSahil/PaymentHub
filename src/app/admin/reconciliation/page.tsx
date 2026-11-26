@@ -17,9 +17,43 @@ import {
   getOrderStatusMeta,
   getRefundStatusMeta,
 } from "@/lib/refund-status";
-import { formatINR } from "@/lib/utils";
+import { formatINR, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
+
+interface ReconcilePendingOrder {
+  id: string;
+  invoiceNumber: string;
+  razorpayOrderId?: string | null;
+  amount: number;
+  status: string;
+  user?: { name?: string };
+}
+
+interface ReconcilePendingRefund {
+  id: string;
+  orderId: string;
+  razorpayRefundId?: string | null;
+  amount: number;
+  status: string;
+  order?: { invoiceNumber?: string };
+}
+
+interface ReconcileWebhookLog {
+  id: string;
+  event: string;
+  orderId?: string | null;
+  chargeId?: string | null;
+  createdAt: string;
+}
+
+async function fetchReconciliationData(signal?: AbortSignal) {
+  const res = await fetch("/api/admin/reconcile", {
+    signal,
+    cache: "no-store",
+  });
+  return res.json();
+}
 
 export default function AdminReconciliationPage() {
   const [summary, setSummary] = useState({
@@ -28,9 +62,9 @@ export default function AdminReconciliationPage() {
     failedOrdersCount: 0,
     totalWebhookLogs: 0,
   });
-  const [pendingOrders, setPendingOrders] = useState<any[]>([]);
-  const [pendingRefunds, setPendingRefunds] = useState<any[]>([]);
-  const [webhookLogs, setWebhookLogs] = useState<any[]>([]);
+  const [pendingOrders, setPendingOrders] = useState<ReconcilePendingOrder[]>([]);
+  const [pendingRefunds, setPendingRefunds] = useState<ReconcilePendingRefund[]>([]);
+  const [webhookLogs, setWebhookLogs] = useState<ReconcileWebhookLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<{
@@ -39,20 +73,18 @@ export default function AdminReconciliationPage() {
   } | null>(null);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
     try {
-      const res = await fetch("/api/admin/reconcile", { cache: "no-store" });
-      const data = await res.json();
+      const data = await fetchReconciliationData();
       if (data.summary) setSummary(data.summary);
       if (Array.isArray(data.pendingOrders)) setPendingOrders(data.pendingOrders);
       if (Array.isArray(data.pendingRefunds)) setPendingRefunds(data.pendingRefunds);
       if (Array.isArray(data.recentWebhookLogs)) {
         setWebhookLogs(data.recentWebhookLogs);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setToast({
         type: "error",
-        message: err.message || "Failed to load reconciliation queue.",
+        message: getErrorMessage(err, "Failed to load reconciliation queue."),
       });
     } finally {
       setLoading(false);
@@ -60,8 +92,32 @@ export default function AdminReconciliationPage() {
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    const controller = new AbortController();
+    fetchReconciliationData(controller.signal)
+      .then((data) => {
+        if (data.summary) setSummary(data.summary);
+        if (Array.isArray(data.pendingOrders)) setPendingOrders(data.pendingOrders);
+        if (Array.isArray(data.pendingRefunds)) setPendingRefunds(data.pendingRefunds);
+        if (Array.isArray(data.recentWebhookLogs)) {
+          setWebhookLogs(data.recentWebhookLogs);
+        }
+      })
+      .catch((err: unknown) => {
+        const isAbort = err instanceof Error && err.name === "AbortError";
+        if (!isAbort) {
+          setToast({
+            type: "error",
+            message: getErrorMessage(err, "Failed to load reconciliation queue."),
+          });
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, []);
 
   const handleRunSync = async (orderId?: string) => {
     setSyncing(true);
@@ -85,11 +141,12 @@ export default function AdminReconciliationPage() {
         type: "success",
         message: data.message || "Reconciliation completed.",
       });
+      setLoading(true);
       await loadData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setToast({
         type: "error",
-        message: err.message || "Network error during Razorpay sync.",
+        message: getErrorMessage(err, "Network error during Razorpay sync."),
       });
     } finally {
       setSyncing(false);
@@ -384,7 +441,7 @@ export default function AdminReconciliationPage() {
                         </span>
                       </td>
                       <td className="py-2.5 px-2 font-mono text-[10px] text-slate-500">
-                        {log.gatewayOrderId || "—"}
+                        {log.orderId || log.chargeId || "—"}
                       </td>
                       <td className="py-2.5 px-2 text-right text-[11px] text-slate-400 whitespace-nowrap">
                         {new Date(log.createdAt).toLocaleString("en-IN", {

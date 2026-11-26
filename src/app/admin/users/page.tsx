@@ -6,8 +6,17 @@ import { StatCardsSkeleton, TableSkeleton } from "@/components/Skeletons";
 
 export const dynamic = "force-dynamic";
 
+interface AdminUserRow {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  createdAt: string;
+  orderCount?: number;
+}
+
 export default function AdminUsersPage() {
-  const [users, setUsers] = useState<any[]>([]);
+  const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [stats, setStats] = useState({
     totalUsers: 0,
     customerCount: 0,

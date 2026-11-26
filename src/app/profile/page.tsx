@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { CardSkeleton } from "@/components/Skeletons";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
+import { getErrorMessage } from "@/lib/utils";
 import { User, Key, Loader2, LogOut } from "lucide-react";
 
 export default function ProfilePage() {
@@ -84,8 +85,8 @@ export default function ProfilePage() {
       setCurrentPassword("");
       setNewPassword("");
       await refreshAuth();
-    } catch (err: any) {
-      setMessage({ text: err.message, type: "error" });
+    } catch (err: unknown) {
+      setMessage({ text: getErrorMessage(err, "Failed to update profile."), type: "error" });
     } finally {
       setUpdating(false);
     }
@@ -102,8 +103,11 @@ export default function ProfilePage() {
       setUser(null);
       router.push("/login");
       router.refresh();
-    } catch (err: any) {
-      setMessage({ text: err.message || "Failed to log out.", type: "error" });
+    } catch (err: unknown) {
+      setMessage({
+        text: getErrorMessage(err, "Failed to log out."),
+        type: "error",
+      });
       setLoggingOut(false);
     }
   };

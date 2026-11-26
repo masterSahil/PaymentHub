@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Script from "next/script";
 import { useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
+import { getErrorMessage } from "@/lib/utils";
 import {
   ShieldCheck,
   Lock,
@@ -23,16 +24,32 @@ interface RazorpaySuccessResponse {
   razorpay_signature: string;
 }
 
+interface RazorpayFailedResponse {
+  error?: {
+    code?: string;
+    description?: string;
+    reason?: string;
+    source?: string;
+    step?: string;
+    metadata?: {
+      order_id?: string;
+      payment_id?: string;
+    };
+  };
+}
+
 interface RazorpayInstance {
   open: () => void;
-  on: (event: string, cb: (res: any) => void) => void;
+  on: (event: string, cb: (res: RazorpayFailedResponse) => void) => void;
 }
 
 declare global {
   interface Window {
-    Razorpay?: new (options: Record<string, any>) => RazorpayInstance;
+    Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
   }
 }
+
+const emptySubscribe = () => () => {};
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -40,14 +57,13 @@ export default function CheckoutPage() {
     useCart();
   const [submitting, setSubmitting] = useState(false);
   const [scriptLoaded, setScriptLoaded] = useState(false);
+  const razorpayGlobalReady = useSyncExternalStore(
+    emptySubscribe,
+    () => typeof window !== "undefined" && Boolean(window.Razorpay),
+    () => false
+  );
   const [error, setError] = useState<string | null>(null);
   const [failedOrderId, setFailedOrderId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.Razorpay) {
-      setScriptLoaded(true);
-    }
-  }, []);
 
   const handleCheckout = async () => {
     if (cart.length === 0) return;
@@ -144,8 +160,8 @@ export default function CheckoutPage() {
                 data.orderId
               )}&ref=${encodeURIComponent(data.invoiceNumber)}&amount=${data.amount}`
             );
-          } catch (verifyErr: any) {
-            setError(verifyErr.message || "Could not verify payment.");
+          } catch (verifyErr: unknown) {
+            setError(getErrorMessage(verifyErr, "Could not verify payment."));
             setSubmitting(false);
           }
         },
@@ -153,7 +169,7 @@ export default function CheckoutPage() {
 
       // 5. Open Razorpay Checkout modal & listen for failure events
       const rzp = new window.Razorpay(options);
-      rzp.on("payment.failed", async (failedRes: any) => {
+      rzp.on("payment.failed", async (failedRes: RazorpayFailedResponse) => {
         const err = failedRes?.error || {};
         const desc = err.description || "Payment failed. Please try again.";
 
@@ -183,8 +199,10 @@ export default function CheckoutPage() {
         setSubmitting(false);
       });
       rzp.open();
-    } catch (err: any) {
-      setError(err.message || "An unexpected error occurred during checkout.");
+    } catch (err: unknown) {
+      setError(
+        getErrorMessage(err, "An unexpected error occurred during checkout.")
+      );
       setSubmitting(false);
     }
   };
@@ -207,7 +225,7 @@ export default function CheckoutPage() {
           </div>
           <h2 className="text-lg font-bold text-slate-900">Your Cart is Empty</h2>
           <p className="text-xs text-slate-500">
-            You haven't added any items to your cart yet. Browse our products to find premium tech.
+            You haven&apos;t added any items to your cart yet. Browse our products to find premium tech.
           </p>
           <Link
             href="/#products"
@@ -371,7 +389,9 @@ export default function CheckoutPage() {
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                   <span>
-                    {scriptLoaded ? "Razorpay Checkout ready" : "Powered by Razorpay"}
+                    {scriptLoaded || razorpayGlobalReady
+                      ? "Razorpay Checkout ready"
+                      : "Powered by Razorpay"}
                   </span>
                 </li>
               </ul>

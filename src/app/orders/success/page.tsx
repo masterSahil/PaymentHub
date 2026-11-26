@@ -4,6 +4,7 @@ import React, { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CardSkeleton } from "@/components/Skeletons";
+import type { ReceiptData } from "@/components/ReceiptView";
 import { Check, Download } from "lucide-react";
 
 function SuccessContent() {
@@ -12,7 +13,7 @@ function SuccessContent() {
   const refFromQuery = searchParams.get("ref");
   const amountFromQuery = searchParams.get("amount");
 
-  const [order, setOrder] = useState<any>(null);
+  const [order, setOrder] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
     if (!orderId) return;

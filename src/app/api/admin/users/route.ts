@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import { getErrorMessage } from "@/lib/utils";
 
 export async function GET() {
   try {
@@ -21,7 +22,14 @@ export async function GET() {
     });
 
     const usersWithStats = await Promise.all(
-      users.map(async (u: any) => {
+      users.map(
+        async (u: {
+          id: string;
+          name: string;
+          email: string;
+          role: string;
+          createdAt: Date;
+        }) => {
         const orderCount = await prisma.order.count({
           where: {
             OR: [
@@ -61,8 +69,11 @@ export async function GET() {
         activeBuyers,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Users GET Error]", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to load users.") },
+      { status: 500 }
+    );
   }
 }

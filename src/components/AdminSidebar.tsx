@@ -11,7 +11,6 @@ import {
   Receipt,
   Settings,
   LogOut,
-  ShoppingBag,
   ExternalLink,
   RotateCcw,
   RefreshCw,

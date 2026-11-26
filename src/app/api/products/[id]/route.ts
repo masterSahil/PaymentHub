@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import { getErrorMessage } from "@/lib/utils";
 
 export async function GET(
   req: NextRequest,
@@ -20,8 +22,8 @@ export async function GET(
       success: true,
       product: { ...product, _id: product.id },
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    return NextResponse.json({ error: getErrorMessage(error) }, { status: 500 });
   }
 }
 
@@ -43,7 +45,7 @@ export async function PUT(
       return NextResponse.json({ error: "Product not found." }, { status: 404 });
     }
 
-    const updateData: Record<string, any> = {};
+    const updateData: Prisma.ProductUpdateInput = {};
     if (body.title !== undefined) {
       if (!String(body.title).trim()) {
         return NextResponse.json({ error: "Product title cannot be empty." }, { status: 400 });
@@ -82,9 +84,12 @@ export async function PUT(
       success: true,
       product: { ...updated, _id: updated.id },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Product PUT Error]", error);
-    return NextResponse.json({ error: error.message || "Failed to update product." }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to update product.") },
+      { status: 500 }
+    );
   }
 }
 
@@ -109,8 +114,11 @@ export async function DELETE(
     });
 
     return NextResponse.json({ success: true, message: "Product deleted." });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Product DELETE Error]", error);
-    return NextResponse.json({ error: error.message || "Failed to delete product." }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to delete product.") },
+      { status: 500 }
+    );
   }
 }

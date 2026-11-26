@@ -77,7 +77,7 @@ export interface IOrder {
     errorSource?: string;
     errorStep?: string;
     verifiedVia?: string;
-    rawPayload?: any;
+    rawPayload?: unknown;
   } | null;
   receipt?: {
     receiptNumber: string;

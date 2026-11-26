@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { getErrorMessage } from "@/lib/utils";
 
 export async function GET() {
   try {
@@ -34,7 +35,7 @@ export async function GET() {
         createdAt: user.createdAt,
       },
     });
-  } catch (error: any) {
-    return NextResponse.json({ user: null, error: error.message });
+  } catch (error: unknown) {
+    return NextResponse.json({ user: null, error: getErrorMessage(error) });
   }
 }

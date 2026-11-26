@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import ProductCard, { ProductItem } from "@/components/ProductCard";
 import { ProductGridSkeleton } from "@/components/Skeletons";
-import { Search, Filter, Sparkles } from "lucide-react";
+import { Search, Sparkles } from "lucide-react";
 
 export default function ProductsPage() {
   const [products, setProducts] = useState<ProductItem[]>([]);

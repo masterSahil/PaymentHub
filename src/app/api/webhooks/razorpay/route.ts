@@ -1,11 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   buildRazorpayFailureDetails,
   buildRazorpayPaymentDetails,
   verifyRazorpayWebhookSignature,
+  type RazorpayPaymentEntity,
+  type RazorpayRefundEntity,
 } from "@/lib/razorpay";
-import { syncOrderRefundTotals } from "@/lib/refunds";
+import { syncOrderRefundTotals, upsertRazorpayRefundRecord } from "@/lib/refunds";
+import { getErrorMessage } from "@/lib/utils";
+
+interface RazorpayWebhookPayload {
+  event?: string;
+  payload?: {
+    payment?: { entity?: RazorpayPaymentEntity };
+    order?: { entity?: { id?: string; notes?: Record<string, unknown> } };
+    refund?: { entity?: RazorpayRefundEntity };
+  };
+}
 
 /**
  * ==============================================================================
@@ -31,9 +44,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let payload: any;
+    let payload: RazorpayWebhookPayload;
     try {
-      payload = JSON.parse(rawBody);
+      payload = JSON.parse(rawBody) as RazorpayWebhookPayload;
     } catch {
       return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
     }
@@ -48,10 +61,12 @@ export async function POST(req: NextRequest) {
       paymentEntity?.order_id || orderEntity?.id;
     const razorpayPaymentId: string | undefined =
       paymentEntity?.id || refundEntity?.payment_id;
-    const internalOrderId: string | undefined =
+    const rawInternalOrderId =
       paymentEntity?.notes?.internalOrderId ||
       orderEntity?.notes?.internalOrderId ||
       refundEntity?.notes?.internalOrderId;
+    const internalOrderId =
+      typeof rawInternalOrderId === "string" ? rawInternalOrderId : undefined;
 
     // 4. Find matching Order in PostgreSQL
     const order = await prisma.order.findFirst({
@@ -70,7 +85,7 @@ export async function POST(req: NextRequest) {
         event: eventName,
         orderId: order?.id || internalOrderId || null,
         chargeId: refundEntity?.id || razorpayPaymentId || null,
-        payload,
+        payload: payload as unknown as Prisma.InputJsonValue,
         headers: {
           "x-razorpay-signature": signature,
           "x-razorpay-event-id": req.headers.get("x-razorpay-event-id") || null,
@@ -90,10 +105,6 @@ export async function POST(req: NextRequest) {
         eventName === "refund.failed") &&
       refundEntity?.id
     ) {
-      const rzpRefundId = String(refundEntity.id);
-      const refundAmountInr = Number((Number(refundEntity.amount || 0) / 100).toFixed(2));
-      const acquirer = (refundEntity.acquirer_data || {}) as Record<string, any>;
-      const rrn = acquirer.rrn || acquirer.arn || acquirer.utr || null;
       const nextRefundStatus =
         eventName === "refund.processed" || refundEntity.status === "processed"
           ? "processed"
@@ -101,57 +112,15 @@ export async function POST(req: NextRequest) {
           ? "failed"
           : "pending";
 
-      const internalRefundId =
-        typeof refundEntity.notes?.internalRefundId === "string"
-          ? refundEntity.notes.internalRefundId
-          : null;
-
-      let existingRefund = await prisma.refund.findUnique({
-        where: { razorpayRefundId: rzpRefundId },
+      await upsertRazorpayRefundRecord({
+        orderId: order.id,
+        userId: order.userId,
+        paymentId: razorpayPaymentId || order.razorpayPaymentId,
+        rzpRefund: refundEntity,
+        statusOverride: nextRefundStatus,
+        defaultReason: "Razorpay refund",
+        defaultCurrency: order.currency || "INR",
       });
-
-      if (!existingRefund && internalRefundId) {
-        const byInternalId = await prisma.refund.findUnique({
-          where: { id: internalRefundId },
-        });
-        if (byInternalId && byInternalId.orderId === order.id) {
-          existingRefund = byInternalId;
-        }
-      }
-
-      if (existingRefund) {
-        await prisma.refund.update({
-          where: { id: existingRefund.id },
-          data: {
-            razorpayRefundId: existingRefund.razorpayRefundId || rzpRefundId,
-            status: nextRefundStatus,
-            speedProcessed: refundEntity.speed_processed || existingRefund.speedProcessed,
-            rrn: rrn ? String(rrn) : existingRefund.rrn,
-            processedAt:
-              nextRefundStatus === "processed"
-                ? existingRefund.processedAt || new Date()
-                : existingRefund.processedAt,
-          },
-        });
-      } else {
-        await prisma.refund.create({
-          data: {
-            orderId: order.id,
-            userId: order.userId,
-            razorpayRefundId: rzpRefundId,
-            razorpayPaymentId: razorpayPaymentId || order.razorpayPaymentId,
-            amount: refundAmountInr,
-            currency: refundEntity.currency || order.currency || "INR",
-            speedRequested: refundEntity.speed_requested || "normal",
-            speedProcessed: refundEntity.speed_processed || null,
-            status: nextRefundStatus,
-            reason: refundEntity.notes?.reason || "Razorpay refund",
-            rrn: rrn ? String(rrn) : null,
-            requestedBy: "admin",
-            processedAt: nextRefundStatus === "processed" ? new Date() : null,
-          },
-        });
-      }
 
       const syncedOrder = await syncOrderRefundTotals(order.id);
       return NextResponse.json({
@@ -190,7 +159,7 @@ export async function POST(req: NextRequest) {
         data: {
           status: "paid",
           razorpayPaymentId: razorpayPaymentId || order.razorpayPaymentId,
-          paymentDetails: paymentDetails as Record<string, any>,
+          paymentDetails: paymentDetails as unknown as Prisma.InputJsonValue,
         },
       });
 
@@ -217,7 +186,7 @@ export async function POST(req: NextRequest) {
         data: {
           status: "failed",
           razorpayPaymentId: razorpayPaymentId || order.razorpayPaymentId,
-          paymentDetails: failureDetails as Record<string, any>,
+          paymentDetails: failureDetails as unknown as Prisma.InputJsonValue,
         },
       });
 
@@ -229,10 +198,10 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ received: true, event: eventName });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Razorpay Webhook Error]", error);
     return NextResponse.json(
-      { error: error.message || "Webhook processing error." },
+      { error: getErrorMessage(error, "Webhook processing error.") },
       { status: 500 }
     );
   }

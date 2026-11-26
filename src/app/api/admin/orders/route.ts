@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import { getErrorMessage } from "@/lib/utils";
 
 export async function GET(req: NextRequest) {
   try {
@@ -46,7 +47,7 @@ export async function GET(req: NextRequest) {
     ]);
 
     const totalPages = Math.max(1, Math.ceil(totalCount / limit));
-    const formatted = orders.map((o: any) => ({
+    const formatted = orders.map((o: Record<string, unknown> & { id: string }) => ({
       ...o,
       _id: o.id,
     }));
@@ -61,8 +62,11 @@ export async function GET(req: NextRequest) {
         totalPages,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Orders GET Error]", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to load orders.") },
+      { status: 500 }
+    );
   }
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import { getErrorMessage } from "@/lib/utils";
 
 export async function GET() {
   try {
@@ -31,7 +32,7 @@ export async function GET() {
     const totalRevenue = Number(
       paidOrders
         .reduce(
-          (acc: number, order: any) =>
+          (acc: number, order: { amount: number | null; refundedAmount: number | null }) =>
             acc + Math.max(0, (order.amount || 0) - (order.refundedAmount || 0)),
           0
         )
@@ -85,10 +86,16 @@ export async function GET() {
         dailyActivity,
         currency: "INR",
       },
-      recentOrders: recentOrders.map((o: any) => ({ ...o, _id: o.id })),
+      recentOrders: recentOrders.map((o: Record<string, unknown> & { id: string }) => ({
+        ...o,
+        _id: o.id,
+      })),
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Stats GET Error]", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to load admin stats.") },
+      { status: 500 }
+    );
   }
 }

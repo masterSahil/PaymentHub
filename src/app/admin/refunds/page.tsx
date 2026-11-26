@@ -26,7 +26,7 @@ import {
   computeClientRefundSummary,
   getRefundStatusMeta,
 } from "@/lib/refund-status";
-import { formatINR } from "@/lib/utils";
+import { formatINR, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +76,14 @@ const FILTER_TABS = [
   { key: "failed", label: "Failed" },
 ];
 
+async function fetchAdminRefundsData(statusFilter: string, signal?: AbortSignal) {
+  const res = await fetch(
+    `/api/admin/refunds?status=${encodeURIComponent(statusFilter)}`,
+    { signal, cache: "no-store" }
+  );
+  return res.json();
+}
+
 export default function AdminRefundsPage() {
   const [refunds, setRefunds] = useState<AdminRefundItem[]>([]);
   const [summary, setSummary] = useState<RefundSummaryStats>({
@@ -102,13 +110,8 @@ export default function AdminRefundsPage() {
   const [toast, setToast] = useState<string | null>(null);
 
   const fetchRefunds = useCallback(async () => {
-    setLoading(true);
     try {
-      const res = await fetch(
-        `/api/admin/refunds?status=${encodeURIComponent(statusFilter)}`,
-        { cache: "no-store" }
-      );
-      const data = await res.json();
+      const data = await fetchAdminRefundsData(statusFilter);
       if (Array.isArray(data.refunds)) setRefunds(data.refunds);
       if (data.summary) setSummary(data.summary);
     } catch (err) {
@@ -119,8 +122,25 @@ export default function AdminRefundsPage() {
   }, [statusFilter]);
 
   useEffect(() => {
-    fetchRefunds();
-  }, [fetchRefunds]);
+    const controller = new AbortController();
+    fetchAdminRefundsData(statusFilter, controller.signal)
+      .then((data) => {
+        if (Array.isArray(data.refunds)) setRefunds(data.refunds);
+        if (data.summary) setSummary(data.summary);
+      })
+      .catch((err: unknown) => {
+        const isAbort = err instanceof Error && err.name === "AbortError";
+        if (!isAbort) {
+          console.error("[Admin Refunds Fetch Error]", err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [statusFilter]);
 
   const openReviewDrawer = (item: AdminRefundItem) => {
     setReviewItem(item);
@@ -185,8 +205,8 @@ export default function AdminRefundsPage() {
       setToast(data.message || "Refund updated successfully.");
       setReviewItem(null);
       await fetchRefunds();
-    } catch (err: any) {
-      setDrawerError(err.message || "Network error processing refund.");
+    } catch (err: unknown) {
+      setDrawerError(getErrorMessage(err, "Network error processing refund."));
     } finally {
       setSubmitting(false);
     }
@@ -297,7 +317,12 @@ export default function AdminRefundsPage() {
             <button
               key={tab.key}
               type="button"
-              onClick={() => setStatusFilter(tab.key)}
+              onClick={() => {
+                if (tab.key !== statusFilter) {
+                  setLoading(true);
+                  setStatusFilter(tab.key);
+                }
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 statusFilter === tab.key
                   ? "bg-slate-900 text-white"

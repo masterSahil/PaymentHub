@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import { getErrorMessage } from "@/lib/utils";
 
 export async function GET() {
   try {
@@ -8,16 +9,16 @@ export async function GET() {
       orderBy: { createdAt: "desc" },
     });
 
-    const formatted = products.map((p: any) => ({
+    const formatted = products.map((p: Record<string, unknown> & { id: string }) => ({
       ...p,
       _id: p.id,
     }));
 
     return NextResponse.json({ success: true, products: formatted });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Products GET Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to load products." },
+      { error: getErrorMessage(error, "Failed to load products.") },
       { status: 500 }
     );
   }
@@ -71,10 +72,10 @@ export async function POST(req: NextRequest) {
       success: true,
       product: { ...newProduct, _id: newProduct.id },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Products POST Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to create product." },
+      { error: getErrorMessage(error, "Failed to create product.") },
       { status: 500 }
     );
   }

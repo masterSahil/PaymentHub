@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Product } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
-import { generateInvoiceNumber } from "@/lib/utils";
+import { generateInvoiceNumber, getErrorMessage } from "@/lib/utils";
 import { createRazorpayOrder } from "@/lib/razorpay";
 
 /**
@@ -31,14 +31,17 @@ export async function POST(req: NextRequest) {
 
     // 2. Validate requested cart items
     const body = await req.json();
-    const requestedLines: CartLineInput[] = Array.isArray(body?.items)
-      ? body.items
-          .filter((item: any) => typeof item?.id === "string" && Number(item?.quantity) > 0)
-          .map((item: any) => ({
-            id: item.id,
-            quantity: Math.floor(Number(item.quantity)),
-          }))
-      : [];
+    const rawItems: unknown[] = Array.isArray(body?.items) ? body.items : [];
+    const requestedLines: CartLineInput[] = rawItems
+      .filter((item): item is { id: string; quantity: unknown } => {
+        if (!item || typeof item !== "object") return false;
+        const rec = item as { id?: unknown; quantity?: unknown };
+        return typeof rec.id === "string" && Number(rec.quantity) > 0;
+      })
+      .map((item) => ({
+        id: item.id,
+        quantity: Math.floor(Number(item.quantity)),
+      }));
 
     if (requestedLines.length === 0) {
       return NextResponse.json(
@@ -166,10 +169,10 @@ export async function POST(req: NextRequest) {
         email: session.email,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Razorpay Create Order Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to initiate Razorpay checkout." },
+      { error: getErrorMessage(error, "Failed to initiate Razorpay checkout.") },
       { status: 500 }
     );
   }

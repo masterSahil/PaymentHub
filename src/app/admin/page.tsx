@@ -19,9 +19,26 @@ interface DailyActivityPoint {
   heightPercent: number;
 }
 
+interface AdminStats {
+  totalOrders: number;
+  totalRevenue: number;
+  successRate: number;
+  totalUsers: number;
+  weeklyVolume: number;
+  dailyActivity: DailyActivityPoint[];
+}
+
+interface RecentOrderRow {
+  id: string;
+  invoiceNumber: string;
+  amount: number;
+  status: string;
+  user?: { name?: string };
+}
+
 export default function AdminDashboardPage() {
-  const [stats, setStats] = useState<any>(null);
-  const [recentOrders, setRecentOrders] = useState<any[]>([]);
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [recentOrders, setRecentOrders] = useState<RecentOrderRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {

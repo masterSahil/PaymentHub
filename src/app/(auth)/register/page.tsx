@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
+import { getErrorMessage } from "@/lib/utils";
 import { User, Mail, Lock, Loader2 } from "lucide-react";
 
 export default function RegisterPage() {
@@ -62,8 +63,8 @@ export default function RegisterPage() {
 
       router.push("/");
       router.refresh();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Registration failed."));
     } finally {
       setLoading(false);
     }
