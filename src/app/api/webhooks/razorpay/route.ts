@@ -101,14 +101,29 @@ export async function POST(req: NextRequest) {
           ? "failed"
           : "pending";
 
-      const existingRefund = await prisma.refund.findUnique({
+      const internalRefundId =
+        typeof refundEntity.notes?.internalRefundId === "string"
+          ? refundEntity.notes.internalRefundId
+          : null;
+
+      let existingRefund = await prisma.refund.findUnique({
         where: { razorpayRefundId: rzpRefundId },
       });
+
+      if (!existingRefund && internalRefundId) {
+        const byInternalId = await prisma.refund.findUnique({
+          where: { id: internalRefundId },
+        });
+        if (byInternalId && byInternalId.orderId === order.id) {
+          existingRefund = byInternalId;
+        }
+      }
 
       if (existingRefund) {
         await prisma.refund.update({
           where: { id: existingRefund.id },
           data: {
+            razorpayRefundId: existingRefund.razorpayRefundId || rzpRefundId,
             status: nextRefundStatus,
             speedProcessed: refundEntity.speed_processed || existingRefund.speedProcessed,
             rrn: rrn ? String(rrn) : existingRefund.rrn,

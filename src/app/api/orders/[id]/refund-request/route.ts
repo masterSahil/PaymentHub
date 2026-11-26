@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
-import { getOrderRefundSummary } from "@/lib/refunds";
 
 /**
  * ==============================================================================
@@ -25,51 +25,6 @@ export async function POST(
     }
 
     const { id } = await params;
-    const order = await prisma.order.findUnique({
-      where: { id },
-      include: { refunds: true },
-    });
-
-    if (!order) {
-      return NextResponse.json({ error: "Order not found." }, { status: 404 });
-    }
-
-    const orderUser = order.user as { userId?: string } | null;
-    const isOwner =
-      order.userId === session.userId || orderUser?.userId === session.userId;
-
-    if (!isOwner) {
-      return NextResponse.json(
-        { error: "You can only request refunds for your own orders." },
-        { status: 403 }
-      );
-    }
-
-    if (order.status !== "paid" && order.status !== "partially_refunded") {
-      return NextResponse.json(
-        { error: `Orders with status '${order.status}' cannot be refunded.` },
-        { status: 400 }
-      );
-    }
-
-    const hasOpenRefund = order.refunds.some(
-      (r: { status: string }) => r.status === "requested" || r.status === "pending"
-    );
-    if (hasOpenRefund) {
-      return NextResponse.json(
-        { error: "A refund request for this order is already in progress." },
-        { status: 409 }
-      );
-    }
-
-    const { remainingRefundable } = await getOrderRefundSummary(order.id, order.amount);
-    if (remainingRefundable < 1) {
-      return NextResponse.json(
-        { error: "No refundable balance remains on this order." },
-        { status: 400 }
-      );
-    }
-
     const body = await req.json();
     const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
     if (reason.length < 5) {
@@ -79,46 +34,121 @@ export async function POST(
       );
     }
 
-    const requestedAmount =
-      body?.amount !== undefined && body?.amount !== ""
-        ? Number(Number(body.amount).toFixed(2))
-        : remainingRefundable;
+    const rawAmountProvided =
+      body?.amount !== undefined && body?.amount !== "" && body?.amount !== null;
+    const requestedAmountInput = rawAmountProvided
+      ? Number(Number(body.amount).toFixed(2))
+      : null;
 
-    if (!Number.isFinite(requestedAmount) || requestedAmount < 1) {
+    if (
+      requestedAmountInput !== null &&
+      (!Number.isFinite(requestedAmountInput) || Math.round(requestedAmountInput * 100) < 100)
+    ) {
       return NextResponse.json(
         { error: "Requested refund amount must be at least ₹1.00." },
         { status: 400 }
       );
     }
 
-    if (requestedAmount > remainingRefundable + 0.01) {
-      return NextResponse.json(
-        {
+    const speedRequested = body?.speed === "optimum" ? "optimum" : "normal";
+
+    const txResult = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      await tx.$executeRaw`SELECT id FROM "orders" WHERE id = ${id} FOR UPDATE`;
+
+      const order = await tx.order.findUnique({
+        where: { id },
+        include: { refunds: true },
+      });
+
+      if (!order) {
+        return { error: "Order not found.", status: 404 as const };
+      }
+
+      const orderUser = order.user as { userId?: string } | null;
+      const isOwner =
+        order.userId === session.userId || orderUser?.userId === session.userId;
+
+      if (!isOwner) {
+        return {
+          error: "You can only request refunds for your own orders.",
+          status: 403 as const,
+        };
+      }
+
+      if (order.status !== "paid" && order.status !== "partially_refunded") {
+        return {
+          error: `Orders with status '${order.status}' cannot be refunded.`,
+          status: 400 as const,
+        };
+      }
+
+      const hasOpenRefund = order.refunds.some(
+        (r: { status: string }) => r.status === "requested" || r.status === "pending"
+      );
+      if (hasOpenRefund) {
+        return {
+          error: "A refund request for this order is already in progress.",
+          status: 409 as const,
+        };
+      }
+
+      const reservedPaise = order.refunds
+        .filter((r: { status: string }) => r.status === "pending" || r.status === "processed")
+        .reduce(
+          (sum: number, r: { amount: number }) => sum + Math.round(Number(r.amount || 0) * 100),
+          0
+        );
+      const remainingPaise = Math.max(
+        0,
+        Math.round(Number(order.amount || 0) * 100) - reservedPaise
+      );
+      const remainingRefundable = Number((remainingPaise / 100).toFixed(2));
+
+      if (remainingPaise < 100) {
+        return {
+          error: "No refundable balance remains on this order.",
+          status: 400 as const,
+        };
+      }
+
+      const requestedAmount =
+        requestedAmountInput !== null ? requestedAmountInput : remainingRefundable;
+      const requestedPaise = Math.round(requestedAmount * 100);
+
+      if (requestedPaise > remainingPaise) {
+        return {
           error: `Requested amount ₹${requestedAmount.toFixed(2)} exceeds refundable balance ₹${remainingRefundable.toFixed(2)}.`,
+          status: 400 as const,
+        };
+      }
+
+      const refund = await tx.refund.create({
+        data: {
+          orderId: order.id,
+          userId: session.userId,
+          razorpayPaymentId: order.razorpayPaymentId,
+          amount: requestedAmount,
+          currency: order.currency || "INR",
+          speedRequested,
+          status: "requested",
+          reason,
+          requestedBy: "customer",
         },
-        { status: 400 }
+      });
+
+      return { refund };
+    });
+
+    if ("error" in txResult) {
+      return NextResponse.json(
+        { error: txResult.error },
+        { status: txResult.status }
       );
     }
 
-    const speedRequested = body?.speed === "optimum" ? "optimum" : "normal";
-
-    const refund = await prisma.refund.create({
-      data: {
-        orderId: order.id,
-        userId: session.userId,
-        razorpayPaymentId: order.razorpayPaymentId,
-        amount: requestedAmount,
-        currency: order.currency || "INR",
-        speedRequested,
-        status: "requested",
-        reason,
-        requestedBy: "customer",
-      },
-    });
-
     return NextResponse.json({
       success: true,
-      refund,
+      refund: txResult.refund,
       message: "Refund request submitted for admin review.",
     });
   } catch (error: any) {

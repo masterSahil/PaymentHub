@@ -16,7 +16,7 @@ export function validateRefundAmount(
   if (!Number.isFinite(parsed) || parsed < 1) {
     return "Refund amount must be at least ₹1.00.";
   }
-  if (parsed > maxRefundable + 0.01) {
+  if (Math.round(parsed * 100) > Math.round(maxRefundable * 100)) {
     return `Amount cannot exceed refundable balance of ${formatINR(maxRefundable)}.`;
   }
   return undefined;

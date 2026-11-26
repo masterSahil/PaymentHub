@@ -55,6 +55,7 @@ interface AdminRefundItem {
     razorpayPaymentId?: string | null;
     user?: { name?: string; email?: string };
     product?: { title?: string };
+    refunds?: Array<{ amount: number; status: string }>;
   };
 }
 
@@ -134,7 +135,8 @@ export default function AdminRefundsPage() {
   const maxReviewRefundable = reviewItem?.order
     ? computeClientRefundSummary(
         reviewItem.order.amount,
-        reviewItem.order.refundedAmount
+        reviewItem.order.refundedAmount,
+        reviewItem.order.refunds || []
       ).remainingRefundable
     : Number(reviewItem?.amount || 0);
 

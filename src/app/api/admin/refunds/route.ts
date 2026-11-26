@@ -26,6 +26,12 @@ export async function GET(req: NextRequest) {
               razorpayPaymentId: true,
               user: true,
               product: true,
+              refunds: {
+                select: {
+                  amount: true,
+                  status: true,
+                },
+              },
             },
           },
         },

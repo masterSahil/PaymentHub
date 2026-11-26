@@ -38,11 +38,25 @@ async function syncRazorpayRefundRecord(
   paymentId: string | null,
   rzpRefund: any
 ): Promise<"settled" | "failed" | "imported" | "unchanged"> {
-  const existing = rzpRefund?.id
+  const internalRefundId =
+    typeof rzpRefund?.notes?.internalRefundId === "string"
+      ? rzpRefund.notes.internalRefundId
+      : null;
+
+  let existing = rzpRefund?.id
     ? await prisma.refund.findUnique({
         where: { razorpayRefundId: rzpRefund.id },
       })
     : null;
+
+  if (!existing && internalRefundId) {
+    const byInternalId = await prisma.refund.findUnique({
+      where: { id: internalRefundId },
+    });
+    if (byInternalId && byInternalId.orderId === orderId) {
+      existing = byInternalId;
+    }
+  }
 
   const nextStatus =
     rzpRefund.status === "processed"
@@ -76,6 +90,7 @@ async function syncRazorpayRefundRecord(
   }
 
   const changed =
+    existing.razorpayRefundId !== rzpRefund.id ||
     existing.status !== nextStatus ||
     existing.rrn !== rrn ||
     existing.speedProcessed !== (rzpRefund.speed_processed || existing.speedProcessed);
@@ -85,6 +100,7 @@ async function syncRazorpayRefundRecord(
   await prisma.refund.update({
     where: { id: existing.id },
     data: {
+      razorpayRefundId: existing.razorpayRefundId || rzpRefund.id,
       status: nextStatus,
       speedProcessed: rzpRefund.speed_processed || existing.speedProcessed,
       rrn: rrn || existing.rrn,
