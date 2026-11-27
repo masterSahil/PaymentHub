@@ -1,164 +1,709 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Search, Users, UserCheck, UserPlus, ShoppingBag } from "lucide-react";
-import { StatCardsSkeleton, TableSkeleton } from "@/components/Skeletons";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import type { ColumnDef } from "@tanstack/react-table";
+import {
+  Users,
+  UserCheck,
+  UserPlus,
+  ShoppingBag,
+  UserX,
+  AlertTriangle,
+  Eye,
+  Loader2,
+  User,
+} from "lucide-react";
+import { StatCardsSkeleton } from "@/components/Skeletons";
+import AdminStatCard from "@/components/ui/AdminStatCard";
+import AdminDataTable, {
+  type AdminColumnMeta,
+} from "@/components/ui/AdminDataTable";
+import ActionMenu from "@/components/ui/ActionMenu";
+import SearchInput from "@/components/ui/SearchInput";
+import FilterSelect from "@/components/ui/FilterSelect";
+import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
+import { FormAlert } from "@/components/ui/FormField";
+import { BooleanStatusBadge } from "@/components/ui/StatusBadge";
+import ExportCsvButton from "@/components/ui/ExportCsvButton";
+import { useAdminTableState } from "@/hooks/useAdminTableState";
+import { downloadCsvFile } from "@/lib/csv";
+import { formatINR, formatShortDate, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-export default function AdminUsersPage() {
-  const [users, setUsers] = useState<any[]>([]);
-  const [stats, setStats] = useState({
-    totalUsers: 0,
-    customerCount: 0,
-    newThisMonth: 0,
-    activeBuyers: 0,
-  });
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
+interface AdminCustomerRow {
+  id: string;
+  name: string;
+  email: string;
+  isActive: boolean;
+  createdAt: string;
+  orderCount?: number;
+}
 
-  useEffect(() => {
-    fetch("/api/admin/users")
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data.users)) setUsers(data.users);
-        if (data.stats) setStats(data.stats);
-      })
-      .catch((err) => console.error("[Admin Users Fetch Error]", err))
-      .finally(() => setLoading(false));
-  }, []);
+interface CustomerRecentOrder {
+  id: string;
+  invoiceNumber: string;
+  amount: number;
+  refundedAmount: number;
+  status: string;
+  productTitle: string;
+  createdAt: string;
+}
 
-  const filteredUsers = users.filter(
-    (u) =>
-      u.name?.toLowerCase().includes(search.toLowerCase()) ||
-      u.email?.toLowerCase().includes(search.toLowerCase())
+interface CustomerDetail extends AdminCustomerRow {
+  totalOrders: number;
+  paidOrders: number;
+  totalSpent: number;
+  totalRefunded: number;
+}
+
+const ORDER_STATUS_STYLES: Record<string, string> = {
+  paid: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  refunded: "bg-slate-100 text-slate-700 border-slate-200",
+  partially_refunded: "bg-amber-50 text-amber-700 border-amber-200",
+  pending: "bg-amber-50 text-amber-700 border-amber-200",
+  failed: "bg-rose-50 text-rose-700 border-rose-200",
+};
+
+const VALID_SORT_FIELDS = new Set([
+  "name",
+  "email",
+  "orderCount",
+  "isActive",
+  "createdAt",
+]);
+
+const STATUS_FILTER_OPTIONS = [
+  { value: "all", label: "All Statuses" },
+  { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
+];
+
+function AdminCustomersContent() {
+  const searchParams = useSearchParams();
+  const rawStatus = (searchParams.get("status") || "all").toLowerCase();
+  const initialStatus =
+    rawStatus === "active" || rawStatus === "inactive" ? rawStatus : "all";
+
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
+
+  const extraParams = useMemo(
+    () => (statusFilter !== "all" ? { status: statusFilter } : undefined),
+    [statusFilter]
   );
 
+  const {
+    page,
+    setPage,
+    limit,
+    search,
+    setSearch,
+    debouncedSearch,
+    sorting,
+    sortBy,
+    sortOrder,
+    pagination,
+    applyPagination,
+    loading,
+    setLoading,
+    onSortingChange,
+    onPageChange,
+    onLimitChange,
+  } = useAdminTableState({
+    validSortKeys: VALID_SORT_FIELDS,
+    extraParams,
+  });
+
+  const [customers, setCustomers] = useState<AdminCustomerRow[]>([]);
+  const [stats, setStats] = useState({
+    totalCustomers: 0,
+    newThisMonth: 0,
+    activeBuyers: 0,
+    repeatBuyers: 0,
+  });
+  const [statsLoaded, setStatsLoaded] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
+
+  // Customer details drawer state
+  const [selectedCustomer, setSelectedCustomer] =
+    useState<AdminCustomerRow | null>(null);
+  const [detailData, setDetailData] = useState<CustomerDetail | null>(null);
+  const [recentOrders, setRecentOrders] = useState<CustomerRecentOrder[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+      sortBy,
+      sortOrder,
+    });
+    if (debouncedSearch) {
+      params.set("search", debouncedSearch);
+    }
+    if (statusFilter !== "all") {
+      params.set("status", statusFilter);
+    }
+
+    fetch(`/api/admin/users?${params.toString()}`, {
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to load customers.");
+        }
+        return data;
+      })
+      .then((data) => {
+        if (cancelled) return;
+        if (Array.isArray(data.users)) setCustomers(data.users);
+        if (data.pagination) applyPagination(data.pagination);
+        if (data.stats) {
+          setStats(data.stats);
+          setStatsLoaded(true);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setPageError(getErrorMessage(err, "Failed to load customers."));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    page,
+    limit,
+    debouncedSearch,
+    statusFilter,
+    sortBy,
+    sortOrder,
+    applyPagination,
+    setLoading,
+  ]);
+
+  const openDetailsDrawer = useCallback(async (customer: AdminCustomerRow) => {
+    setSelectedCustomer(customer);
+    setDetailData(null);
+    setRecentOrders([]);
+    setDetailError(null);
+    setDetailLoading(true);
+
+    try {
+      const res = await fetch(`/api/admin/users/${customer.id}`, {
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to load customer details.");
+      }
+      setDetailData(data.customer);
+      setRecentOrders(
+        Array.isArray(data.recentOrders) ? data.recentOrders : []
+      );
+    } catch (err: unknown) {
+      setDetailError(
+        getErrorMessage(err, "Failed to load customer account details.")
+      );
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  const handleToggleStatus = useCallback(
+    async (customer: AdminCustomerRow) => {
+      setTogglingId(customer.id);
+      setPageError(null);
+      const nextIsActive = !customer.isActive;
+
+      try {
+        const res = await fetch(`/api/admin/users/${customer.id}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isActive: nextIsActive }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || "Failed to update customer status.");
+        }
+
+        const updatedActive = Boolean(data.user?.isActive);
+        setCustomers((prev) =>
+          prev
+            .map((item) =>
+              item.id === customer.id
+                ? { ...item, isActive: updatedActive }
+                : item
+            )
+            .filter((item) => {
+              if (statusFilter === "active") return item.isActive;
+              if (statusFilter === "inactive") return !item.isActive;
+              return true;
+            })
+        );
+        setSelectedCustomer((prev) =>
+          prev && prev.id === customer.id
+            ? { ...prev, isActive: updatedActive }
+            : prev
+        );
+        setDetailData((prev) =>
+          prev && prev.id === customer.id
+            ? { ...prev, isActive: updatedActive }
+            : prev
+        );
+      } catch (err: unknown) {
+        setPageError(
+          getErrorMessage(err, "Failed to update customer account status.")
+        );
+      } finally {
+        setTogglingId(null);
+      }
+    },
+    [statusFilter]
+  );
+
+  const columns = useMemo<ColumnDef<AdminCustomerRow, unknown>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: "Name",
+        cell: ({ row }) => (
+          <span className="font-semibold text-slate-900">
+            {row.original.name}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "email",
+        id: "email",
+        header: "Email",
+        cell: ({ row }) => (
+          <span className="text-slate-600">{row.original.email}</span>
+        ),
+      },
+      {
+        accessorFn: (row) => row.orderCount ?? 0,
+        id: "orderCount",
+        header: "Orders",
+        cell: ({ row }) => (
+          <span className="font-semibold text-slate-700 tabular-nums">
+            {row.original.orderCount ?? 0}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "isActive",
+        id: "isActive",
+        header: "Status",
+        cell: ({ row }) => (
+          <BooleanStatusBadge active={row.original.isActive} />
+        ),
+      },
+      {
+        accessorKey: "createdAt",
+        id: "createdAt",
+        header: "Join Date",
+        cell: ({ row }) => (
+          <span className="text-slate-500 whitespace-nowrap">
+            {formatShortDate(row.original.createdAt, "en-US")}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        meta: { align: "right" } satisfies AdminColumnMeta,
+        cell: ({ row }) => {
+          const customer = row.original;
+          const isUpdating = togglingId === customer.id;
+          return (
+            <ActionMenu
+              ariaLabel={`Actions for ${customer.name}`}
+              items={[
+                {
+                  label: "View Details",
+                  onClick: () => void openDetailsDrawer(customer),
+                  icon: <Eye className="w-3.5 h-3.5 text-slate-500" />,
+                },
+                {
+                  label: isUpdating
+                    ? "Updating..."
+                    : customer.isActive
+                    ? "Deactivate Customer"
+                    : "Activate Customer",
+                  onClick: () => {
+                    if (!isUpdating) {
+                      void handleToggleStatus(customer);
+                    }
+                  },
+                  icon: customer.isActive ? (
+                    <UserX className="w-3.5 h-3.5" />
+                  ) : (
+                    <UserCheck className="w-3.5 h-3.5" />
+                  ),
+                  variant: customer.isActive ? "danger" : "primary",
+                },
+              ]}
+            />
+          );
+        },
+      },
+    ],
+    [handleToggleStatus, openDetailsDrawer, togglingId]
+  );
+
+  const handleExportCsv = useCallback(async () => {
+    const params = new URLSearchParams({
+      all: "true",
+      sortBy,
+      sortOrder,
+    });
+    if (debouncedSearch) params.set("search", debouncedSearch);
+    if (statusFilter !== "all") params.set("status", statusFilter);
+
+    const res = await fetch(`/api/admin/users?${params.toString()}`, {
+      cache: "no-store",
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to export customers.");
+    }
+
+    const rows: AdminCustomerRow[] = Array.isArray(data.users) ? data.users : [];
+    downloadCsvFile("customers", rows, [
+      { header: "Customer ID", accessor: (row) => row.id },
+      { header: "Name", accessor: (row) => row.name },
+      { header: "Email", accessor: (row) => row.email },
+      { header: "Orders", accessor: (row) => row.orderCount ?? 0 },
+      {
+        header: "Status",
+        accessor: (row) => (row.isActive ? "Active" : "Inactive"),
+      },
+      {
+        header: "Join Date",
+        accessor: (row) => formatShortDate(row.createdAt, "en-US"),
+      },
+    ]);
+  }, [debouncedSearch, sortBy, sortOrder, statusFilter]);
+
   return (
-    <div className="space-y-6 max-w-7xl">
-      {/* Header with single search bar */}
+    <div className="space-y-6 w-full">
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-            Users Management
+          <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
+            Customers
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            View all registered accounts from database
+          <p className="text-sm text-slate-500 mt-1">
+            View and search registered customer accounts
           </p>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search users by name or email..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 shadow-2xs"
-          />
-        </div>
+        <ExportCsvButton
+          onExport={handleExportCsv}
+          disabled={loading || pagination.totalCount === 0}
+          onError={(msg) => setPageError(msg)}
+        />
       </div>
 
-      {/* 4 Live Stat Cards */}
-      {loading ? (
+      {/* 4 Live Customer Stat Cards */}
+      {!statsLoaded && loading ? (
         <StatCardsSkeleton count={4} />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <Users className="w-4 h-4" />
-            </div>
-            <div className="text-2xl font-black text-slate-900">{stats.totalUsers}</div>
-            <div className="text-xs font-medium text-slate-500">Total Users</div>
-          </div>
+          <AdminStatCard
+            label="Total Customers"
+            value={stats.totalCustomers}
+            tone="blue"
+            icon={<Users className="w-4 h-4" />}
+            hint={<span>Registered buyer accounts</span>}
+          />
 
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <UserCheck className="w-4 h-4" />
-            </div>
-            <div className="text-2xl font-black text-slate-900">{stats.customerCount}</div>
-            <div className="text-xs font-medium text-slate-500">Customers</div>
-          </div>
+          <AdminStatCard
+            label="New This Month"
+            value={stats.newThisMonth}
+            tone="blue"
+            icon={<UserPlus className="w-4 h-4" />}
+            hint={<span>Joined this calendar month</span>}
+          />
 
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-              <UserPlus className="w-4 h-4" />
-            </div>
-            <div className="text-2xl font-black text-slate-900">{stats.newThisMonth}</div>
-            <div className="text-xs font-medium text-slate-500">New This Month</div>
-          </div>
+          <AdminStatCard
+            label="Active Buyers"
+            value={stats.activeBuyers}
+            tone="blue"
+            icon={<ShoppingBag className="w-4 h-4" />}
+            hint={<span>Completed 1+ purchases</span>}
+          />
 
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-2">
-            <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
-              <ShoppingBag className="w-4 h-4" />
-            </div>
-            <div className="text-2xl font-black text-slate-900">{stats.activeBuyers}</div>
-            <div className="text-xs font-medium text-slate-500">Users With Orders</div>
-          </div>
+          <AdminStatCard
+            label="Repeat Customers"
+            value={stats.repeatBuyers}
+            tone="blue"
+            icon={<UserCheck className="w-4 h-4" />}
+            hint={<span>Completed 2+ orders</span>}
+          />
         </div>
       )}
 
-      {/* All Users Table Card */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-900">
-            All Users ({filteredUsers.length})
-          </h2>
-        </div>
+      {pageError && (
+        <FormAlert
+          type="error"
+          message={pageError}
+          onDismiss={() => setPageError(null)}
+        />
+      )}
 
-        {loading ? (
-          <TableSkeleton rows={6} cols={6} />
-        ) : filteredUsers.length === 0 ? (
-          <div className="py-12 text-center text-xs text-slate-400">
-            No users found matching your query.
+      {/* Customers Table */}
+      <AdminDataTable
+        data={customers}
+        columns={columns}
+        getRowId={(row) => row.id}
+        loading={loading}
+        skeletonRows={6}
+        skeletonCols={6}
+        manualSorting
+        sorting={sorting}
+        onSortingChange={onSortingChange}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search customers by name or email..."
+              className="w-full sm:w-80"
+            />
+            <FilterSelect
+              ariaLabel="Filter by customer status"
+              value={statusFilter}
+              onChange={(next) => {
+                if (next !== statusFilter) {
+                  setLoading(true);
+                  setPage(1);
+                  setStatusFilter(next);
+                }
+              }}
+              options={STATUS_FILTER_OPTIONS}
+            />
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="border-b border-slate-100 text-slate-400 font-medium">
-                <tr>
-                  <th className="py-2.5 px-3">#</th>
-                  <th className="py-2.5 px-3">Name</th>
-                  <th className="py-2.5 px-3">Email</th>
-                  <th className="py-2.5 px-3">Role</th>
-                  <th className="py-2.5 px-3">Orders</th>
-                  <th className="py-2.5 px-3">Join Date</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredUsers.map((u, idx) => (
-                  <tr key={u.id} className="hover:bg-slate-50/70">
-                    <td className="py-3 px-3 text-slate-400">{idx + 1}</td>
-                    <td className="py-3 px-3 font-semibold text-slate-900">{u.name}</td>
-                    <td className="py-3 px-3 text-slate-600">{u.email}</td>
-                    <td className="py-3 px-3">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                          u.role === "admin"
-                            ? "bg-blue-50 text-blue-700 border border-blue-200"
-                            : "bg-slate-100 text-slate-700 border border-slate-200"
-                        }`}
-                      >
-                        {u.role || "user"}
+        }
+        pagination={{
+          page: pagination.page,
+          limit: pagination.limit,
+          totalCount: pagination.totalCount,
+          totalPages: pagination.totalPages,
+          itemLabel: "customers",
+          onPageChange,
+          onLimitChange,
+        }}
+        emptyIcon={<Users className="w-5 h-5" />}
+        emptyTitle="No customers found"
+        emptyDescription="No registered customer accounts match your current search."
+      />
+
+      {/* Customer Details Drawer */}
+      <SlideOverDrawer
+        isOpen={Boolean(selectedCustomer)}
+        onClose={() => setSelectedCustomer(null)}
+        title="Customer Details"
+        subtitle={selectedCustomer?.email}
+        icon={<User className="w-4 h-4" />}
+        maxWidth="md"
+      >
+        {selectedCustomer && (
+          <div className="p-6 space-y-5 text-sm">
+            {/* Profile Summary */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-base font-bold text-slate-900 truncate">
+                    {detailData?.name ?? selectedCustomer.name}
+                  </p>
+                  <p className="text-sm text-slate-500 truncate mt-0.5">
+                    {detailData?.email ?? selectedCustomer.email}
+                  </p>
+                </div>
+                <BooleanStatusBadge
+                  active={detailData?.isActive ?? selectedCustomer.isActive}
+                />
+              </div>
+
+              <div className="pt-2.5 border-t border-slate-200/70 grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-400 block">Customer ID</span>
+                  <span className="font-mono text-slate-700 font-medium break-all">
+                    {selectedCustomer.id}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">Joined</span>
+                  <span className="text-slate-700 font-medium">
+                    {formatShortDate(
+                      detailData?.createdAt ?? selectedCustomer.createdAt,
+                      "en-US"
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {detailLoading ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                <span>Loading customer activity...</span>
+              </div>
+            ) : detailError ? (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{detailError}</span>
+              </div>
+            ) : (
+              detailData && (
+                <>
+                  {/* Order Metrics */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="p-3.5 rounded-xl border border-slate-200/80 bg-white">
+                      <span className="text-xs text-slate-400 block">
+                        Total Orders
                       </span>
-                    </td>
-                    <td className="py-3 px-3 font-semibold text-slate-700">
-                      {u.orderCount ?? 0}
-                    </td>
-                    <td className="py-3 px-3 text-slate-500">
-                      {new Date(u.createdAt).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      <span className="text-lg font-bold text-slate-900 tabular-nums mt-0.5 block">
+                        {detailData.totalOrders}
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200/80 bg-white">
+                      <span className="text-xs text-slate-400 block">
+                        Paid Orders
+                      </span>
+                      <span className="text-lg font-bold text-slate-900 tabular-nums mt-0.5 block">
+                        {detailData.paidOrders}
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200/80 bg-white">
+                      <span className="text-xs text-slate-400 block">
+                        Total Spent
+                      </span>
+                      <span className="text-lg font-bold text-slate-900 tabular-nums mt-0.5 block">
+                        {formatINR(detailData.totalSpent)}
+                      </span>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200/80 bg-white">
+                      <span className="text-xs text-slate-400 block">
+                        Total Refunded
+                      </span>
+                      <span className="text-lg font-bold text-slate-900 tabular-nums mt-0.5 block">
+                        {formatINR(detailData.totalRefunded)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Recent Orders */}
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Recent Orders
+                    </h3>
+                    {recentOrders.length === 0 ? (
+                      <div className="p-4 rounded-xl border border-dashed border-slate-200 text-center text-slate-400">
+                        No orders placed yet.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+                        {recentOrders.map((order) => (
+                          <div
+                            key={order.id}
+                            className="p-3.5 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-mono font-semibold text-slate-900 truncate">
+                                {order.invoiceNumber}
+                              </p>
+                              <p className="text-xs text-slate-500 truncate mt-0.5">
+                                {order.productTitle}
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0 space-y-1">
+                              <p className="font-bold text-slate-900 tabular-nums">
+                                {formatINR(order.amount)}
+                              </p>
+                              <span
+                                className={`px-2 py-0.5 rounded-lg text-xs font-semibold border uppercase inline-block ${
+                                  ORDER_STATUS_STYLES[order.status] ||
+                                  "bg-slate-50 text-slate-700 border-slate-200"
+                                }`}
+                              >
+                                {order.status.replace("_", " ")}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )
+            )}
+
+            {/* Status Toggle Action */}
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={() => setSelectedCustomer(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={togglingId === selectedCustomer.id}
+                onClick={() => void handleToggleStatus(selectedCustomer)}
+                className={`px-4 py-2 rounded-xl text-sm font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors ${
+                  selectedCustomer.isActive
+                    ? "bg-rose-600 hover:bg-rose-700"
+                    : "bg-blue-600 hover:bg-blue-700"
+                }`}
+              >
+                {togglingId === selectedCustomer.id ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : selectedCustomer.isActive ? (
+                  <UserX className="w-4 h-4" />
+                ) : (
+                  <UserCheck className="w-4 h-4" />
+                )}
+                <span>
+                  {selectedCustomer.isActive
+                    ? "Deactivate Customer"
+                    : "Activate Customer"}
+                </span>
+              </button>
+            </div>
           </div>
         )}
-      </div>
+      </SlideOverDrawer>
     </div>
+  );
+}
+
+export default function AdminUsersPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-6 w-full">
+          <StatCardsSkeleton count={4} />
+        </div>
+      }
+    >
+      <AdminCustomersContent />
+    </Suspense>
   );
 }

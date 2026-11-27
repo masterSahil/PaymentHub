@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import {
@@ -6,7 +7,9 @@ import {
   buildRazorpayPaymentDetails,
   fetchRazorpayOrderPayments,
   fetchRazorpayPayment,
+  type RazorpayPaymentEntity,
 } from "@/lib/razorpay";
+import { getErrorMessage } from "@/lib/utils";
 
 /**
  * ==============================================================================
@@ -77,10 +80,12 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Verify real payment state directly with Razorpay API (Zero-Trust)
-    let verifiedPayment: any = null;
+    let verifiedPayment: RazorpayPaymentEntity | null = null;
 
     if (typeof razorpay_payment_id === "string" && razorpay_payment_id.trim()) {
-      const fetched = await fetchRazorpayPayment(razorpay_payment_id.trim());
+      const fetched = (await fetchRazorpayPayment(
+        razorpay_payment_id.trim()
+      )) as unknown as RazorpayPaymentEntity;
       if (
         order.razorpayOrderId &&
         fetched?.order_id &&
@@ -93,11 +98,13 @@ export async function POST(req: NextRequest) {
       }
       verifiedPayment = fetched;
     } else if (order.razorpayOrderId) {
-      const orderPayments = await fetchRazorpayOrderPayments(order.razorpayOrderId);
+      const orderPayments = (await fetchRazorpayOrderPayments(
+        order.razorpayOrderId
+      )) as unknown as { items?: RazorpayPaymentEntity[] };
       const items = Array.isArray(orderPayments?.items) ? orderPayments.items : [];
       verifiedPayment =
-        items.find((p: any) => p.status === "captured") ||
-        items.find((p: any) => p.status === "failed") ||
+        items.find((p) => p.status === "captured") ||
+        items.find((p) => p.status === "failed") ||
         items[0] ||
         null;
     }
@@ -116,8 +123,8 @@ export async function POST(req: NextRequest) {
         },
         data: {
           status: "paid",
-          razorpayPaymentId: verifiedPayment.id,
-          paymentDetails: paidDetails as Record<string, any>,
+          razorpayPaymentId: verifiedPayment.id || order.razorpayPaymentId,
+          paymentDetails: paidDetails as unknown as Prisma.InputJsonValue,
         },
       });
 
@@ -159,7 +166,7 @@ export async function POST(req: NextRequest) {
         status: "failed",
         razorpayPaymentId:
           verifiedPayment?.id || razorpay_payment_id || order.razorpayPaymentId,
-        paymentDetails: failureDetails as Record<string, any>,
+        paymentDetails: failureDetails as unknown as Prisma.InputJsonValue,
       },
     });
 
@@ -169,10 +176,10 @@ export async function POST(req: NextRequest) {
       status: "failed",
       errorDescription: failureDetails.errorDescription,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Razorpay Fail Sync Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to record payment failure." },
+      { error: getErrorMessage(error, "Failed to record payment failure.") },
       { status: 500 }
     );
   }

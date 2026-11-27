@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser, signToken, AUTH_COOKIE_NAME } from "@/lib/auth";
+import { getCurrentUser, setAuthCookie, signToken } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { getErrorMessage } from "@/lib/utils";
 import bcrypt from "bcryptjs";
 
 export async function PUT(req: NextRequest) {
@@ -79,19 +80,13 @@ export async function PUT(req: NextRequest) {
       },
     });
 
-    response.cookies.set(AUTH_COOKIE_NAME, token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 7 * 24 * 60 * 60,
-      path: "/",
-    });
+    setAuthCookie(response, token);
 
     return response;
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Profile Update Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to update profile." },
+      { error: getErrorMessage(error, "Failed to update profile.") },
       { status: 500 }
     );
   }

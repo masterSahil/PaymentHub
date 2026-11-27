@@ -1,32 +1,41 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import type { ColumnDef } from "@tanstack/react-table";
 import {
   RotateCcw,
   Clock,
   CheckCircle2,
   XCircle,
   IndianRupee,
-  X,
   Zap,
   FileText,
   ExternalLink,
 } from "lucide-react";
-import { StatCardsSkeleton, TableSkeleton } from "@/components/Skeletons";
+import { StatCardsSkeleton } from "@/components/Skeletons";
+import AdminStatCard from "@/components/ui/AdminStatCard";
+import AdminDataTable, { type AdminColumnMeta } from "@/components/ui/AdminDataTable";
+import SearchInput from "@/components/ui/SearchInput";
+import FilterSelect from "@/components/ui/FilterSelect";
 import ActionMenu from "@/components/ui/ActionMenu";
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
+import { RefundStatusBadge } from "@/components/ui/StatusBadge";
+import ExportCsvButton from "@/components/ui/ExportCsvButton";
 import {
   OrderRefundBalanceSummary,
   RefundSpeedSelector,
   validateRefundAmount,
 } from "@/components/RefundFormControls";
+import { useAdminTableState } from "@/hooks/useAdminTableState";
+import { downloadCsvFile } from "@/lib/csv";
 import {
   computeClientRefundSummary,
   getRefundStatusMeta,
 } from "@/lib/refund-status";
-import { formatINR } from "@/lib/utils";
+import { formatINR, formatShortDate, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -76,7 +85,84 @@ const FILTER_TABS = [
   { key: "failed", label: "Failed" },
 ];
 
-export default function AdminRefundsPage() {
+const VALID_REFUND_SORTS = new Set([
+  "order",
+  "customer",
+  "amount",
+  "speed",
+  "status",
+  "createdAt",
+]);
+
+async function fetchAdminRefundsData(
+  statusFilter: string,
+  page: number,
+  limit: number,
+  search: string,
+  sortBy: string,
+  sortOrder: "asc" | "desc",
+  all = false
+) {
+  const params = new URLSearchParams({
+    status: statusFilter,
+    sortBy,
+    sortOrder,
+  });
+  if (all) {
+    params.set("all", "true");
+  } else {
+    params.set("page", String(page));
+    params.set("limit", String(limit));
+  }
+  if (search) {
+    params.set("search", search);
+  }
+  const res = await fetch(`/api/admin/refunds?${params.toString()}`, {
+    cache: "no-store",
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || "Failed to load refunds.");
+  }
+  return data;
+}
+
+function AdminRefundsContent() {
+  const searchParams = useSearchParams();
+  const rawStatus = searchParams.get("status") || "all";
+  const initialStatus = FILTER_TABS.some((t) => t.key === rawStatus)
+    ? rawStatus
+    : "all";
+
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
+
+  const extraParams = useMemo(
+    () => (statusFilter !== "all" ? { status: statusFilter } : undefined),
+    [statusFilter]
+  );
+
+  const {
+    page,
+    setPage,
+    limit,
+    search,
+    setSearch,
+    debouncedSearch,
+    sorting,
+    sortBy,
+    sortOrder,
+    pagination,
+    applyPagination,
+    loading,
+    setLoading,
+    onSortingChange,
+    onPageChange,
+    onLimitChange,
+  } = useAdminTableState({
+    validSortKeys: VALID_REFUND_SORTS,
+    extraParams,
+  });
+
   const [refunds, setRefunds] = useState<AdminRefundItem[]>([]);
   const [summary, setSummary] = useState<RefundSummaryStats>({
     total: 0,
@@ -85,8 +171,7 @@ export default function AdminRefundsPage() {
     rejected: 0,
     totalRefundedAmount: 0,
   });
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [loading, setLoading] = useState(true);
+  const [summaryLoaded, setSummaryLoaded] = useState(false);
 
   const [reviewItem, setReviewItem] = useState<AdminRefundItem | null>(null);
   const [action, setAction] = useState<"approve" | "reject">("approve");
@@ -99,30 +184,93 @@ export default function AdminRefundsPage() {
     adminNote?: string;
   }>({});
   const [drawerError, setDrawerError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
 
   const fetchRefunds = useCallback(async () => {
-    setLoading(true);
     try {
-      const res = await fetch(
-        `/api/admin/refunds?status=${encodeURIComponent(statusFilter)}`,
-        { cache: "no-store" }
+      const data = await fetchAdminRefundsData(
+        statusFilter,
+        page,
+        limit,
+        debouncedSearch,
+        sortBy,
+        sortOrder
       );
-      const data = await res.json();
       if (Array.isArray(data.refunds)) setRefunds(data.refunds);
-      if (data.summary) setSummary(data.summary);
-    } catch (err) {
-      console.error("[Admin Refunds Fetch Error]", err);
+      if (data.pagination) applyPagination(data.pagination);
+      if (data.summary) {
+        setSummary(data.summary);
+        setSummaryLoaded(true);
+      }
+    } catch (err: unknown) {
+      setToast({
+        type: "error",
+        message: getErrorMessage(err, "Failed to load refunds."),
+      });
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [
+    statusFilter,
+    page,
+    limit,
+    debouncedSearch,
+    sortBy,
+    sortOrder,
+    applyPagination,
+    setLoading,
+  ]);
 
   useEffect(() => {
-    fetchRefunds();
-  }, [fetchRefunds]);
+    let cancelled = false;
+    fetchAdminRefundsData(
+      statusFilter,
+      page,
+      limit,
+      debouncedSearch,
+      sortBy,
+      sortOrder
+    )
+      .then((data) => {
+        if (cancelled) return;
+        if (Array.isArray(data.refunds)) setRefunds(data.refunds);
+        if (data.pagination) applyPagination(data.pagination);
+        if (data.summary) {
+          setSummary(data.summary);
+          setSummaryLoaded(true);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setToast({
+            type: "error",
+            message: getErrorMessage(err, "Failed to load refunds."),
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    statusFilter,
+    page,
+    limit,
+    debouncedSearch,
+    sortBy,
+    sortOrder,
+    applyPagination,
+    setLoading,
+  ]);
 
-  const openReviewDrawer = (item: AdminRefundItem) => {
+  const openReviewDrawer = useCallback((item: AdminRefundItem) => {
     setReviewItem(item);
     setAction("approve");
     setApproveAmount(Number(item.amount).toFixed(2));
@@ -130,7 +278,7 @@ export default function AdminRefundsPage() {
     setAdminNote("");
     setFieldErrors({});
     setDrawerError(null);
-  };
+  }, []);
 
   const maxReviewRefundable = reviewItem?.order
     ? computeClientRefundSummary(
@@ -147,7 +295,8 @@ export default function AdminRefundsPage() {
 
     const nextErrors: { amount?: string; adminNote?: string } = {};
     if (action === "reject" && adminNote.trim().length < 3) {
-      nextErrors.adminNote = "Please enter a clear rejection reason (at least 3 characters).";
+      nextErrors.adminNote =
+        "Please enter a clear rejection reason (at least 3 characters).";
     }
     if (action === "approve") {
       const amountErr = validateRefundAmount(approveAmount, maxReviewRefundable);
@@ -182,264 +331,355 @@ export default function AdminRefundsPage() {
         return;
       }
 
-      setToast(data.message || "Refund updated successfully.");
+      setToast({
+        type: "success",
+        message: data.message || "Refund updated successfully.",
+      });
       setReviewItem(null);
       await fetchRefunds();
-    } catch (err: any) {
-      setDrawerError(err.message || "Network error processing refund.");
+    } catch (err: unknown) {
+      setDrawerError(getErrorMessage(err, "Network error processing refund."));
     } finally {
       setSubmitting(false);
     }
   };
 
+  const refundColumns = useMemo<ColumnDef<AdminRefundItem, unknown>[]>(
+    () => [
+      {
+        accessorFn: (row) => row.order?.invoiceNumber || row.orderId,
+        id: "order",
+        header: "Order",
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div>
+              <Link
+                href={`/orders/${item.orderId}/receipt`}
+                className="font-bold text-blue-600 hover:underline"
+              >
+                {item.order?.invoiceNumber || item.orderId}
+              </Link>
+              <div className="text-xs text-slate-400 mt-0.5">
+                Order Total: {formatINR(Number(item.order?.amount || 0))}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorFn: (row) => row.order?.user?.name || "Customer",
+        id: "customer",
+        header: "Customer",
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div>
+              <div className="font-semibold text-slate-800">
+                {item.order?.user?.name || "Customer"}
+              </div>
+              <div className="text-xs text-slate-400">
+                {item.order?.user?.email || ""}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "amount",
+        id: "amount",
+        header: "Refund Amount",
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div>
+              <div className="font-bold text-slate-900 tabular-nums">
+                {formatINR(Number(item.amount))}
+              </div>
+              <div className="text-xs text-slate-400 mt-0.5">
+                {formatShortDate(item.createdAt, "en-IN")}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorFn: (row) => row.speedProcessed || row.speedRequested,
+        id: "speed",
+        header: "Speed & Source",
+        cell: ({ row }) => {
+          const item = row.original;
+          const speedVal = item.speedProcessed || item.speedRequested;
+          return (
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold uppercase">
+                {speedVal === "optimum" || item.speedProcessed === "instant" ? (
+                  <Zap className="w-3.5 h-3.5 text-amber-500" />
+                ) : (
+                  <Clock className="w-3.5 h-3.5 text-slate-400" />
+                )}
+                {speedVal}
+              </span>
+              <div className="text-xs text-slate-500 capitalize">
+                By {item.requestedBy}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "reason",
+        header: "Reason / RRN",
+        enableSorting: false,
+        meta: { tdClassName: "max-w-xs" } satisfies AdminColumnMeta,
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div className="space-y-1">
+              <p className="text-slate-700 line-clamp-2 break-words [overflow-wrap:anywhere]">
+                {item.reason}
+              </p>
+              {item.adminNote && (
+                <p className="text-xs text-slate-500 italic break-words [overflow-wrap:anywhere]">
+                  Note: {item.adminNote}
+                </p>
+              )}
+              {item.razorpayRefundId && (
+                <p className="text-xs font-mono text-slate-500 break-words [overflow-wrap:anywhere]">
+                  ID: {item.razorpayRefundId}
+                  {item.rrn ? ` • RRN: ${item.rrn}` : ""}
+                </p>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "status",
+        id: "status",
+        header: "Status",
+        cell: ({ row }) => <RefundStatusBadge status={row.original.status} />,
+      },
+      {
+        id: "actions",
+        header: "Action",
+        enableSorting: false,
+        meta: {
+          align: "right",
+          tdClassName: "whitespace-nowrap",
+        } satisfies AdminColumnMeta,
+        cell: ({ row }) => {
+          const item = row.original;
+          const isRequested = item.status === "requested";
+          return (
+            <ActionMenu
+              ariaLabel={`Actions for refund ${item.order?.invoiceNumber || item.id}`}
+              items={[
+                {
+                  label: "Review Appeal",
+                  onClick: () => openReviewDrawer(item),
+                  icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                  variant: "primary",
+                  hidden: !isRequested,
+                },
+                {
+                  label: "View Receipt",
+                  href: `/orders/${item.orderId}/receipt`,
+                  icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
+                },
+              ]}
+            />
+          );
+        },
+      },
+    ],
+    [openReviewDrawer]
+  );
+
+  const handleExportCsv = useCallback(async () => {
+    const data = await fetchAdminRefundsData(
+      statusFilter,
+      page,
+      limit,
+      debouncedSearch,
+      sortBy,
+      sortOrder,
+      true
+    );
+    const rows: AdminRefundItem[] = Array.isArray(data.refunds)
+      ? data.refunds
+      : [];
+    downloadCsvFile("refunds", rows, [
+      { header: "Refund ID", accessor: (row) => row.id },
+      {
+        header: "Invoice Number",
+        accessor: (row) => row.order?.invoiceNumber || row.orderId,
+      },
+      {
+        header: "Customer Name",
+        accessor: (row) => row.order?.user?.name || "Customer",
+      },
+      {
+        header: "Customer Email",
+        accessor: (row) => row.order?.user?.email || "",
+      },
+      {
+        header: "Order Amount (INR)",
+        accessor: (row) => Number(row.order?.amount || 0).toFixed(2),
+      },
+      {
+        header: "Refund Amount (INR)",
+        accessor: (row) => Number(row.amount).toFixed(2),
+      },
+      {
+        header: "Speed",
+        accessor: (row) => row.speedProcessed || row.speedRequested,
+      },
+      { header: "Requested By", accessor: (row) => row.requestedBy },
+      {
+        header: "Status",
+        accessor: (row) => getRefundStatusMeta(row.status).label,
+      },
+      { header: "Reason", accessor: (row) => row.reason },
+      { header: "Admin Note", accessor: (row) => row.adminNote || "" },
+      {
+        header: "Razorpay Refund ID",
+        accessor: (row) => row.razorpayRefundId || "",
+      },
+      { header: "RRN", accessor: (row) => row.rrn || "" },
+      {
+        header: "Created Date",
+        accessor: (row) => formatShortDate(row.createdAt, "en-IN"),
+      },
+    ]);
+  }, [statusFilter, page, limit, debouncedSearch, sortBy, sortOrder]);
+
   return (
-    <div className="space-y-6 max-w-7xl">
+    <div className="space-y-6 w-full">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
             Refund Appeals &amp; History
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-sm text-slate-500 mt-1">
             Review customer refund requests, approve partial/full payouts, and track bank RRNs
           </p>
         </div>
 
-        <Link
-          href="/admin/orders"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-2xs self-start"
-        >
-          <span>Issue Direct Refund via Orders</span>
-          <ExternalLink className="w-3.5 h-3.5" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <Link
+            href="/admin/orders"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 shadow-2xs"
+          >
+            <span>Issue Direct Refund via Orders</span>
+            <ExternalLink className="w-4 h-4" />
+          </Link>
+
+          <ExportCsvButton
+            onExport={handleExportCsv}
+            disabled={loading || pagination.totalCount === 0}
+            onError={(msg) => setToast({ type: "error", message: msg })}
+          />
+        </div>
       </div>
 
       {toast && (
-        <div className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center justify-between">
-          <span>{toast}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <FormAlert
+          type={toast.type}
+          message={toast.message}
+          onDismiss={() => setToast(null)}
+        />
       )}
 
       {/* Summary Cards */}
-      {loading && refunds.length === 0 ? (
+      {!summaryLoaded && loading ? (
         <StatCardsSkeleton count={4} />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-              <Clock className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-xs font-medium text-slate-500">
-                Pending Appeals
-              </div>
-              <div className="text-2xl font-black text-slate-900">
-                {summary.requested}
-              </div>
-            </div>
-          </div>
+          <AdminStatCard
+            label="Pending Appeals"
+            value={summary.requested}
+            tone="blue"
+            icon={<Clock className="w-4 h-4" />}
+            hint={<span>Awaiting admin review</span>}
+          />
 
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-2.5">
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-xs font-medium text-slate-500">
-                Processed Refunds
-              </div>
-              <div className="text-2xl font-black text-slate-900">
-                {summary.processed}
-              </div>
-            </div>
-          </div>
+          <AdminStatCard
+            label="Processed Refunds"
+            value={summary.processed}
+            tone="blue"
+            icon={<CheckCircle2 className="w-4 h-4" />}
+            hint={<span>Completed bank payouts</span>}
+          />
 
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-2.5">
-            <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center">
-              <XCircle className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-xs font-medium text-slate-500">
-                Rejected Appeals
-              </div>
-              <div className="text-2xl font-black text-slate-900">
-                {summary.rejected}
-              </div>
-            </div>
-          </div>
+          <AdminStatCard
+            label="Rejected Appeals"
+            value={summary.rejected}
+            tone="blue"
+            icon={<XCircle className="w-4 h-4" />}
+            hint={<span>Declined refund requests</span>}
+          />
 
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-2.5">
-            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <IndianRupee className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-xs font-medium text-slate-500">
-                Total Refunded
-              </div>
-              <div className="text-2xl font-black text-slate-900">
-                {formatINR(summary.totalRefundedAmount)}
-              </div>
-            </div>
-          </div>
+          <AdminStatCard
+            label="Total Refunded"
+            value={formatINR(summary.totalRefundedAmount)}
+            tone="blue"
+            icon={<IndianRupee className="w-4 h-4" />}
+            hint={<span>Across {summary.total} total requests</span>}
+          />
         </div>
       )}
 
       {/* Filter Tabs + Table */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-4">
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-4">
-          {FILTER_TABS.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setStatusFilter(tab.key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                statusFilter === tab.key
-                  ? "bg-slate-900 text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+      <AdminDataTable
+        data={refunds}
+        columns={refundColumns}
+        getRowId={(row) => row.id}
+        loading={loading}
+        skeletonRows={6}
+        skeletonCols={7}
+        manualSorting
+        sorting={sorting}
+        onSortingChange={onSortingChange}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search invoice, customer, RRN..."
+            />
 
-        {loading ? (
-          <TableSkeleton rows={6} cols={7} />
-        ) : refunds.length === 0 ? (
-          <div className="py-12 text-center space-y-2">
-            <RotateCcw className="w-9 h-9 text-slate-300 mx-auto" />
-            <p className="text-xs font-medium text-slate-500">
-              No refund records found for this filter.
-            </p>
+            <FilterSelect
+              ariaLabel="Filter by refund status"
+              value={statusFilter}
+              onChange={(next) => {
+                if (next !== statusFilter) {
+                  setLoading(true);
+                  setPage(1);
+                  setStatusFilter(next);
+                }
+              }}
+              options={FILTER_TABS.map((tab) => ({
+                value: tab.key,
+                label: tab.key === "all" ? "All Statuses" : tab.label,
+              }))}
+            />
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="border-b border-slate-100 text-slate-400 font-medium">
-                <tr>
-                  <th className="py-2.5 px-3">Order</th>
-                  <th className="py-2.5 px-3">Customer</th>
-                  <th className="py-2.5 px-3">Refund Amount</th>
-                  <th className="py-2.5 px-3">Speed &amp; Source</th>
-                  <th className="py-2.5 px-3">Reason / RRN</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {refunds.map((item) => {
-                  const statusMeta = getRefundStatusMeta(item.status);
-                  const isRequested = item.status === "requested";
-
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50/70 align-top">
-                      <td className="py-3.5 px-3">
-                        <Link
-                          href={`/orders/${item.orderId}/receipt`}
-                          className="font-bold text-blue-600 hover:underline"
-                        >
-                          {item.order?.invoiceNumber || item.orderId}
-                        </Link>
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          Order Total: {formatINR(Number(item.order?.amount || 0))}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3">
-                        <div className="font-semibold text-slate-800">
-                          {item.order?.user?.name || "Customer"}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          {item.order?.user?.email || ""}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3">
-                        <div className="font-bold text-slate-900">
-                          {formatINR(Number(item.amount))}
-                        </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          {new Date(item.createdAt).toLocaleDateString("en-IN", {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                          })}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3 space-y-1">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold uppercase">
-                          {(item.speedProcessed || item.speedRequested) === "optimum" ||
-                          item.speedProcessed === "instant" ? (
-                            <Zap className="w-3 h-3 text-amber-500" />
-                          ) : (
-                            <Clock className="w-3 h-3 text-slate-400" />
-                          )}
-                          {item.speedProcessed || item.speedRequested}
-                        </span>
-                        <div className="text-[11px] text-slate-500 capitalize">
-                          By {item.requestedBy}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3 max-w-xs space-y-1">
-                        <p className="text-slate-700 line-clamp-2 break-words [overflow-wrap:anywhere]">
-                          {item.reason}
-                        </p>
-                        {item.adminNote && (
-                          <p className="text-[11px] text-slate-500 italic break-words [overflow-wrap:anywhere]">
-                            Note: {item.adminNote}
-                          </p>
-                        )}
-                        {item.razorpayRefundId && (
-                          <p className="text-[10px] font-mono text-slate-500 break-words [overflow-wrap:anywhere]">
-                            ID: {item.razorpayRefundId}
-                            {item.rrn ? ` • RRN: ${item.rrn}` : ""}
-                          </p>
-                        )}
-                      </td>
-
-                      <td className="py-3.5 px-3">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold inline-block ${statusMeta.badgeClass}`}
-                        >
-                          {statusMeta.label}
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                        <ActionMenu
-                          ariaLabel={`Actions for refund ${item.order?.invoiceNumber || item.id}`}
-                          items={[
-                            {
-                              label: "Review Appeal",
-                              onClick: () => openReviewDrawer(item),
-                              icon: <CheckCircle2 className="w-3.5 h-3.5" />,
-                              variant: "primary",
-                              hidden: !isRequested,
-                            },
-                            {
-                              label: "View Receipt",
-                              href: `/orders/${item.orderId}/receipt`,
-                              icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
-                            },
-                          ]}
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+        }
+        pagination={{
+          page: pagination.page,
+          limit: pagination.limit,
+          totalCount: pagination.totalCount,
+          totalPages: pagination.totalPages,
+          itemLabel: "refunds",
+          onPageChange,
+          onLimitChange,
+        }}
+        emptyIcon={<RotateCcw className="w-5 h-5" />}
+        emptyTitle="No refund records found"
+        emptyDescription="There are no refund requests matching your current search or filter."
+      />
 
       {/* Right Slide-Over Drawer for Reviewing Customer Appeal */}
       <SlideOverDrawer
@@ -454,7 +694,7 @@ export default function AdminRefundsPage() {
           <form
             noValidate
             onSubmit={handleResolve}
-            className="p-6 space-y-5 text-xs"
+            className="p-6 space-y-5 text-sm"
           >
             <OrderRefundBalanceSummary
               orderAmount={Number(reviewItem.order?.amount || reviewItem.amount)}
@@ -463,7 +703,7 @@ export default function AdminRefundsPage() {
               customerName={reviewItem.order?.user?.name || "Customer"}
             />
 
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Customer Requested</span>
                 <span className="font-bold text-blue-600">
@@ -602,3 +842,16 @@ export default function AdminRefundsPage() {
   );
 }
 
+export default function AdminRefundsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-6 w-full">
+          <StatCardsSkeleton count={4} />
+        </div>
+      }
+    >
+      <AdminRefundsContent />
+    </Suspense>
+  );
+}

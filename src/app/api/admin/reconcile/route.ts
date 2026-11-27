@@ -1,40 +1,168 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getCurrentUser } from "@/lib/auth";
+import {
+  buildPaginationResult,
+  parsePaginationParams,
+  parseSortOrder,
+  requireAdmin,
+} from "@/lib/api-utils";
 import {
   reconcileOrderWithRazorpay,
   runBatchReconciliation,
 } from "@/lib/reconcile";
+import { getErrorMessage } from "@/lib/utils";
 
-/**
- * ==============================================================================
- * ADMIN PAYMENT RECONCILIATION API (GET / POST /api/admin/reconcile)
- * ==============================================================================
- * GET: Returns unreconciled pending orders, processing refunds, and recent webhook logs.
- * POST: Reconciles a single order ({ orderId }) or runs full Razorpay sync across pending items.
- */
-
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+    const auth = await requireAdmin();
+    if (auth.errorResponse) return auth.errorResponse;
+
+    const sp = req.nextUrl.searchParams;
+
+    // 1. Pending Orders pagination / search / sort
+    const { page: ordersPage, limit: ordersLimit } = parsePaginationParams(sp, {
+      prefix: "orders",
+    });
+    const ordersSearch = (sp.get("ordersSearch") || "").trim();
+    const ordersSortBy = sp.get("ordersSortBy") || "createdAt";
+    const ordersSortOrder = parseSortOrder(sp.get("ordersSortOrder"));
+
+    const ordersWhere: Prisma.OrderWhereInput = {
+      status: "pending",
+      ...(ordersSearch
+        ? {
+            OR: [
+              { invoiceNumber: { contains: ordersSearch, mode: "insensitive" } },
+              { razorpayOrderId: { contains: ordersSearch, mode: "insensitive" } },
+              { userRef: { is: { name: { contains: ordersSearch, mode: "insensitive" } } } },
+            ],
+          }
+        : {}),
+    };
+
+    let ordersOrderBy: Prisma.OrderOrderByWithRelationInput[] = [
+      { createdAt: ordersSortOrder },
+    ];
+    if (ordersSortBy === "invoiceNumber") {
+      ordersOrderBy = [{ invoiceNumber: ordersSortOrder }, { createdAt: "desc" }];
+    } else if (ordersSortBy === "customer") {
+      ordersOrderBy = [{ userRef: { name: ordersSortOrder } }, { createdAt: "desc" }];
+    } else if (ordersSortBy === "razorpayOrderId") {
+      ordersOrderBy = [{ razorpayOrderId: ordersSortOrder }, { createdAt: "desc" }];
+    } else if (ordersSortBy === "amount") {
+      ordersOrderBy = [{ amount: ordersSortOrder }, { createdAt: "desc" }];
+    } else if (ordersSortBy === "status") {
+      ordersOrderBy = [{ status: ordersSortOrder }, { createdAt: "desc" }];
+    }
+
+    // 2. Processing Refunds pagination / search / sort
+    const { page: refundsPage, limit: refundsLimit } = parsePaginationParams(
+      sp,
+      { prefix: "refunds" }
+    );
+    const refundsSearch = (sp.get("refundsSearch") || "").trim();
+    const refundsSortBy = sp.get("refundsSortBy") || "createdAt";
+    const refundsSortOrder = parseSortOrder(sp.get("refundsSortOrder"));
+
+    const refundsWhere: Prisma.RefundWhereInput = {
+      status: "pending",
+      ...(refundsSearch
+        ? {
+            OR: [
+              { razorpayRefundId: { contains: refundsSearch, mode: "insensitive" } },
+              { order: { is: { invoiceNumber: { contains: refundsSearch, mode: "insensitive" } } } },
+            ],
+          }
+        : {}),
+    };
+
+    let refundsOrderBy: Prisma.RefundOrderByWithRelationInput[] = [
+      { createdAt: refundsSortOrder },
+    ];
+    if (refundsSortBy === "order") {
+      refundsOrderBy = [{ order: { invoiceNumber: refundsSortOrder } }, { createdAt: "desc" }];
+    } else if (refundsSortBy === "amount") {
+      refundsOrderBy = [{ amount: refundsSortOrder }, { createdAt: "desc" }];
+    } else if (refundsSortBy === "status") {
+      refundsOrderBy = [{ status: refundsSortOrder }, { createdAt: "desc" }];
+    }
+
+    // 3. Webhook Logs pagination / search / sort
+    const { page: webhooksPage, limit: webhooksLimit } = parsePaginationParams(
+      sp,
+      { prefix: "webhooks" }
+    );
+    const webhooksSearch = (sp.get("webhooksSearch") || "").trim();
+    const webhooksSortBy = sp.get("webhooksSortBy") || "createdAt";
+    const webhooksSortOrder = parseSortOrder(sp.get("webhooksSortOrder"));
+
+    const webhooksWhere: Prisma.PaymentWebhookLogWhereInput = webhooksSearch
+      ? {
+          OR: [
+            { event: { contains: webhooksSearch, mode: "insensitive" } },
+            { orderId: { contains: webhooksSearch, mode: "insensitive" } },
+            { chargeId: { contains: webhooksSearch, mode: "insensitive" } },
+          ],
+        }
+      : {};
+
+    let webhooksOrderBy: Prisma.PaymentWebhookLogOrderByWithRelationInput[] = [
+      { createdAt: webhooksSortOrder },
+    ];
+    if (webhooksSortBy === "event") {
+      webhooksOrderBy = [{ event: webhooksSortOrder }, { createdAt: "desc" }];
+    } else if (webhooksSortBy === "orderId") {
+      webhooksOrderBy = [
+        { orderId: webhooksSortOrder },
+        { chargeId: webhooksSortOrder },
+        { createdAt: "desc" },
+      ];
     }
 
     const [
-      pendingOrders,
-      pendingRefunds,
+      totalPendingOrders,
+      filteredPendingOrdersCount,
+      totalPendingRefunds,
+      filteredPendingRefundsCount,
       failedOrdersCount,
-      recentWebhookLogs,
       totalWebhookLogs,
+      filteredWebhooksCount,
     ] = await Promise.all([
+      prisma.order.count({ where: { status: "pending" } }),
+      prisma.order.count({ where: ordersWhere }),
+      prisma.refund.count({ where: { status: "pending" } }),
+      prisma.refund.count({ where: refundsWhere }),
+      prisma.order.count({ where: { status: "failed" } }),
+      prisma.paymentWebhookLog.count(),
+      prisma.paymentWebhookLog.count({ where: webhooksWhere }),
+    ]);
+
+    const ordersPag = buildPaginationResult(
+      ordersPage,
+      ordersLimit,
+      filteredPendingOrdersCount
+    );
+    const refundsPag = buildPaginationResult(
+      refundsPage,
+      refundsLimit,
+      filteredPendingRefundsCount
+    );
+    const webhooksPag = buildPaginationResult(
+      webhooksPage,
+      webhooksLimit,
+      filteredWebhooksCount
+    );
+
+    const [pendingOrders, pendingRefunds, recentWebhookLogs] = await Promise.all([
       prisma.order.findMany({
-        where: { status: "pending" },
-        orderBy: { createdAt: "desc" },
-        take: 30,
+        where: ordersWhere,
+        orderBy: ordersOrderBy,
+        skip: ordersPag.skip,
+        take: ordersPag.take,
       }),
       prisma.refund.findMany({
-        where: { status: "pending" },
+        where: refundsWhere,
         include: {
           order: {
             select: {
@@ -45,33 +173,52 @@ export async function GET() {
             },
           },
         },
-        orderBy: { createdAt: "desc" },
-        take: 30,
+        orderBy: refundsOrderBy,
+        skip: refundsPag.skip,
+        take: refundsPag.take,
       }),
-      prisma.order.count({ where: { status: "failed" } }),
       prisma.paymentWebhookLog.findMany({
-        orderBy: { createdAt: "desc" },
-        take: 20,
+        where: webhooksWhere,
+        orderBy: webhooksOrderBy,
+        skip: webhooksPag.skip,
+        take: webhooksPag.take,
       }),
-      prisma.paymentWebhookLog.count(),
     ]);
 
     return NextResponse.json({
       success: true,
       summary: {
-        pendingOrdersCount: pendingOrders.length,
-        pendingRefundsCount: pendingRefunds.length,
+        pendingOrdersCount: totalPendingOrders,
+        pendingRefundsCount: totalPendingRefunds,
         failedOrdersCount,
         totalWebhookLogs,
       },
       pendingOrders,
+      ordersPagination: {
+        page: ordersPag.page,
+        limit: ordersPag.limit,
+        totalCount: ordersPag.totalCount,
+        totalPages: ordersPag.totalPages,
+      },
       pendingRefunds,
+      refundsPagination: {
+        page: refundsPag.page,
+        limit: refundsPag.limit,
+        totalCount: refundsPag.totalCount,
+        totalPages: refundsPag.totalPages,
+      },
       recentWebhookLogs,
+      webhooksPagination: {
+        page: webhooksPag.page,
+        limit: webhooksPag.limit,
+        totalCount: webhooksPag.totalCount,
+        totalPages: webhooksPag.totalPages,
+      },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Reconcile GET Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to load reconciliation data." },
+      { error: getErrorMessage(error, "Failed to load reconciliation data.") },
       { status: 500 }
     );
   }
@@ -79,10 +226,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-    }
+    const auth = await requireAdmin();
+    if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json().catch(() => ({}));
     const orderId =
@@ -111,16 +256,15 @@ export async function POST(req: NextRequest) {
       mode: "batch",
       summary,
       message:
-        changedCount > 0
-          ? `Synced ${summary.ordersChecked} orders: ${summary.ordersUpdatedToPaid} marked Paid, ${summary.ordersUpdatedToFailed} marked Failed, ${summary.refundsSettled} refunds settled.`
+        changedCount > 0 || summary.outcomes.length > 0
+          ? `Synced ${summary.ordersChecked} orders: ${summary.ordersUpdatedToPaid} marked Paid, ${summary.ordersUpdatedToFailed} marked Failed, ${summary.refundsSettled} refunds settled, ${summary.dashboardRefundsImported} refunds imported.`
           : `Checked ${summary.ordersChecked} orders and ${summary.refundsChecked} pending refunds — all records match Razorpay.`,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Reconcile POST Error]", error);
     return NextResponse.json(
-      { error: error.message || "Reconciliation failed." },
+      { error: getErrorMessage(error, "Reconciliation failed.") },
       { status: 500 }
     );
   }
 }
-

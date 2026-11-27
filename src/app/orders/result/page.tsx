@@ -4,7 +4,7 @@ import React, { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CardSkeleton } from "@/components/Skeletons";
-import { Check, Clock, XCircle, AlertTriangle, Download, ArrowLeft, RefreshCw, Home } from "lucide-react";
+import { Check, Clock, XCircle, AlertTriangle, Download, RefreshCw, Home } from "lucide-react";
 
 function ResultContent() {
   const searchParams = useSearchParams();
@@ -43,7 +43,7 @@ function ResultContent() {
       </div>
 
       {/* Main Status Presentation Card */}
-      <div className="max-w-md mx-auto w-full bg-white rounded-3xl border border-slate-200/90 p-8 text-center space-y-6 shadow-sm my-auto">
+      <div className="max-w-md mx-auto w-full bg-white rounded-2xl border border-slate-200/90 p-8 text-center space-y-6 shadow-sm my-auto">
         {/* Status Icon */}
         <div className="relative inline-flex items-center justify-center">
           {isSuccess && (
@@ -77,13 +77,13 @@ function ResultContent() {
 
         {/* Heading & Subtext */}
         <div>
-          <h1 className="text-2xl font-black text-slate-900">
+          <h1 className="text-2xl font-bold text-slate-900">
             {isSuccess && "Payment Successful!"}
             {isPending && "Payment Pending Confirmation"}
             {isFailed && "Payment Declined"}
             {isCancelled && "Payment Cancelled"}
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             {isSuccess && "Your order has been placed successfully."}
             {isPending && "Payment gateway is verifying your payment with the issuing bank."}
             {isFailed && "The transaction could not be completed. Please check your card details."}
@@ -92,7 +92,7 @@ function ResultContent() {
         </div>
 
         {/* Order Details box */}
-        <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 p-4 text-xs space-y-3 text-left">
+        <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 p-4 text-sm space-y-3 text-left">
           <div className="flex justify-between items-center">
             <span className="text-slate-500">Order Reference</span>
             <span className="font-bold text-slate-900">{orderRef}</span>
@@ -108,7 +108,7 @@ function ResultContent() {
           <div className="flex justify-between items-center">
             <span className="text-slate-500">Status</span>
             <span
-              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+              className={`px-2.5 py-0.5 rounded-lg text-xs font-semibold ${
                 isSuccess
                   ? "bg-emerald-50 text-emerald-700"
                   : isPending
@@ -128,7 +128,7 @@ function ResultContent() {
           {isSuccess && orderId && (
             <Link
               href={`/orders/${orderId}/receipt`}
-              className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-sm shadow-xs flex items-center justify-center gap-2 transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>View Receipt</span>
@@ -138,7 +138,7 @@ function ResultContent() {
           {isFailed && (
             <Link
               href="/checkout"
-              className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-sm shadow-xs flex items-center justify-center gap-2 transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
               <span>Try Again</span>
@@ -147,7 +147,7 @@ function ResultContent() {
 
           <Link
             href="/"
-            className="w-full py-3 px-4 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs border border-slate-200 flex items-center justify-center transition-colors"
+            className="w-full py-3 px-4 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm border border-slate-200 flex items-center justify-center transition-colors"
           >
             Back to Store
           </Link>
@@ -156,11 +156,11 @@ function ResultContent() {
 
       {/* Footer */}
       <div className="text-center pt-8 space-y-1.5">
-        <p className="text-xs text-slate-500 font-medium">
+        <p className="text-sm text-slate-500 font-medium">
           Thank you for shopping with ApexVault!
         </p>
-        <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-slate-800">
-          <div className="w-5 h-5 rounded bg-blue-600 text-white flex items-center justify-center text-[10px]">
+        <div className="flex items-center justify-center gap-1.5 text-sm font-bold text-slate-800">
+          <div className="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-xs">
             A
           </div>
           <span>ApexVault</span>

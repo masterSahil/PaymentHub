@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import { fromPaise, toPaise } from "@/lib/refunds";
+import { getErrorMessage } from "@/lib/utils";
 
 /**
  * ==============================================================================
@@ -52,7 +53,7 @@ export async function POST(
 
     const speedRequested = body?.speed === "optimum" ? "optimum" : "normal";
 
-    const txResult = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const txResult = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT id FROM "orders" WHERE id = ${id} FOR UPDATE`;
 
       const order = await tx.order.findUnique({
@@ -95,14 +96,14 @@ export async function POST(
       const reservedPaise = order.refunds
         .filter((r: { status: string }) => r.status === "pending" || r.status === "processed")
         .reduce(
-          (sum: number, r: { amount: number }) => sum + Math.round(Number(r.amount || 0) * 100),
+          (sum: number, r: { amount: number }) => sum + toPaise(Number(r.amount || 0)),
           0
         );
       const remainingPaise = Math.max(
         0,
-        Math.round(Number(order.amount || 0) * 100) - reservedPaise
+        toPaise(Number(order.amount || 0)) - reservedPaise
       );
-      const remainingRefundable = Number((remainingPaise / 100).toFixed(2));
+      const remainingRefundable = fromPaise(remainingPaise);
 
       if (remainingPaise < 100) {
         return {
@@ -113,7 +114,7 @@ export async function POST(
 
       const requestedAmount =
         requestedAmountInput !== null ? requestedAmountInput : remainingRefundable;
-      const requestedPaise = Math.round(requestedAmount * 100);
+      const requestedPaise = toPaise(requestedAmount);
 
       if (requestedPaise > remainingPaise) {
         return {
@@ -151,10 +152,10 @@ export async function POST(
       refund: txResult.refund,
       message: "Refund request submitted for admin review.",
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Customer Refund Request Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to submit refund request." },
+      { error: getErrorMessage(error, "Failed to submit refund request.") },
       { status: 500 }
     );
   }

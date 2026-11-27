@@ -1,21 +1,24 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ShoppingBag, User as UserIcon } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
+import { BrandLogoMark } from "@/components/BrandLogo";
+
+const emptySubscribe = () => () => {};
 
 export default function Navbar() {
   const pathname = usePathname();
   const { totalItems } = useCart();
   const { user } = useAuth();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
   // Don't show public navbar on admin pages
   if (pathname?.startsWith("/admin")) {
@@ -37,9 +40,7 @@ export default function Navbar() {
         {/* Brand Logo */}
         <Link href="/" className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-sm shadow-blue-500/20">
-            <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-              <path d="M12 2L2 22h4.5l2.5-5.5h6l2.5 5.5H22L12 2zm0 6.5l2 4.5h-4l2-4.5z" />
-            </svg>
+            <BrandLogoMark className="w-5 h-5" />
           </div>
           <span className="text-xl font-bold tracking-tight text-slate-900">
             ApexVault
@@ -74,7 +75,7 @@ export default function Navbar() {
             >
               <ShoppingBag className="w-5 h-5" />
               {mounted && totalItems > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center shadow-sm">
+                <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shadow-sm">
                   {totalItems}
                 </span>
               )}
@@ -83,18 +84,18 @@ export default function Navbar() {
 
           {/* User profile / Login */}
           {user ? (
-            <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+            <div className="flex items-center gap-2.5 pl-2.5 border-l border-slate-200">
               {isAdmin && (
                 <Link
                   href="/admin"
-                  className="px-2.5 py-1 text-xs font-semibold text-blue-600 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors"
+                  className="px-3 py-1.5 text-sm font-semibold text-blue-600 bg-blue-50 rounded-xl hover:bg-blue-100 transition-colors"
                 >
                   Admin
                 </Link>
               )}
               <Link
                 href="/profile"
-                className="w-8 h-8 rounded-full bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center hover:bg-blue-50 hover:text-blue-600 transition-colors border border-slate-200"
+                className="w-9 h-9 rounded-full bg-slate-100 text-slate-700 font-bold text-sm flex items-center justify-center hover:bg-blue-50 hover:text-blue-600 transition-colors border border-slate-200"
                 title={user.name}
               >
                 {user.name.charAt(0).toUpperCase()}

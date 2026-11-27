@@ -4,8 +4,8 @@ export interface IPaymentWebhookLog {
   event: string;
   orderId?: string | null;
   chargeId?: string | null;
-  payload: Record<string, any>;
-  headers?: Record<string, any> | null;
+  payload: Record<string, unknown>;
+  headers?: Record<string, unknown> | null;
   status: "processed" | "ignored" | "failed" | string;
   createdAt: Date | string;
 }

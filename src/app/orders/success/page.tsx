@@ -4,6 +4,7 @@ import React, { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CardSkeleton } from "@/components/Skeletons";
+import type { ReceiptData } from "@/components/ReceiptView";
 import { Check, Download } from "lucide-react";
 
 function SuccessContent() {
@@ -12,7 +13,7 @@ function SuccessContent() {
   const refFromQuery = searchParams.get("ref");
   const amountFromQuery = searchParams.get("amount");
 
-  const [order, setOrder] = useState<any>(null);
+  const [order, setOrder] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
     if (!orderId) return;
@@ -45,7 +46,7 @@ function SuccessContent() {
   return (
     <div className="min-h-[80vh] flex flex-col justify-between py-10 px-4 sm:px-6">
       {/* Center Success Card */}
-      <div className="max-w-md mx-auto w-full bg-white rounded-3xl border border-slate-200/90 p-8 text-center space-y-6 shadow-sm my-auto">
+      <div className="max-w-md mx-auto w-full bg-white rounded-2xl border border-slate-200/90 p-8 text-center space-y-6 shadow-sm my-auto">
         {/* Green Burst Checkmark matching screenshot */}
         <div className="relative inline-flex items-center justify-center">
           <div className="w-20 h-20 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/30">
@@ -59,14 +60,14 @@ function SuccessContent() {
         </div>
 
         <div>
-          <h1 className="text-2xl font-black text-slate-900">Payment Successful!</h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <h1 className="text-2xl font-bold text-slate-900">Payment Successful!</h1>
+          <p className="text-sm text-slate-500 mt-1">
             Your order has been placed successfully.
           </p>
         </div>
 
         {/* Order Details box matching screenshot */}
-        <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 p-4 text-xs space-y-3 text-left">
+        <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 p-4 text-sm space-y-3 text-left">
           <div className="flex justify-between items-center">
             <span className="text-slate-500">Order Reference</span>
             <span className="font-bold text-slate-900">{orderRef}</span>
@@ -82,9 +83,9 @@ function SuccessContent() {
             </span>
           </div>
           {order?.razorpayPaymentId && (
-            <div className="flex justify-between items-center">
+            <div className="flex justify-between items-center gap-3">
               <span className="text-slate-500">Payment ID</span>
-              <span className="font-mono text-[11px] font-semibold text-slate-800">
+              <span className="font-mono text-xs font-semibold text-slate-800 truncate">
                 {order.razorpayPaymentId}
               </span>
             </div>
@@ -100,7 +101,7 @@ function SuccessContent() {
           {orderId ? (
             <Link
               href={`/orders/${orderId}/receipt`}
-              className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-sm shadow-xs flex items-center justify-center gap-2 transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>View Receipt</span>
@@ -108,7 +109,7 @@ function SuccessContent() {
           ) : (
             <Link
               href="/my-orders"
-              className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-xs shadow-xs flex items-center justify-center gap-2 transition-colors"
+              className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-sm shadow-xs flex items-center justify-center gap-2 transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>View Receipt</span>

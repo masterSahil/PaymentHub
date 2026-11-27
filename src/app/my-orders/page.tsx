@@ -5,12 +5,11 @@ import Link from "next/link";
 import { formatINR } from "@/lib/utils";
 import { TableSkeleton } from "@/components/Skeletons";
 import ActionMenu from "@/components/ui/ActionMenu";
+import { FormAlert } from "@/components/ui/FormField";
+import { OrderStatusBadge } from "@/components/ui/StatusBadge";
 import RefundRequestDrawer from "@/components/RefundRequestDrawer";
-import {
-  computeClientRefundSummary,
-  getOrderStatusMeta,
-} from "@/lib/refund-status";
-import { Download, ArrowRight, Package, RotateCcw, X } from "lucide-react";
+import { computeClientRefundSummary } from "@/lib/refund-status";
+import { Download, ArrowRight, Package, RotateCcw } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +41,22 @@ function getPageItems(currentPage: number, totalPages: number): Array<number | "
   return items;
 }
 
+async function fetchMyOrdersData(page: number, signal?: AbortSignal) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(PAGE_LIMIT),
+  });
+  const res = await fetch(`/api/orders/my-orders?${params.toString()}`, {
+    signal,
+    cache: "no-store",
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || "Failed to load receipts.");
+  }
+  return data;
+}
+
 export default function MyReceiptsPage() {
   const [orders, setOrders] = useState<ReceiptOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,41 +77,43 @@ export default function MyReceiptsPage() {
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const fetchOrders = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    const params = new URLSearchParams({
-      page: String(page),
-      limit: String(PAGE_LIMIT),
-    });
-
+  const fetchOrders = useCallback(async () => {
     try {
-      const res = await fetch(`/api/orders/my-orders?${params.toString()}`, {
-        signal,
-        cache: "no-store",
-      });
-      const data = await res.json();
+      const data = await fetchMyOrdersData(page);
       if (Array.isArray(data.orders)) setOrders(data.orders);
       if (data.pagination) setPagination(data.pagination);
-    } catch (err: any) {
-      if (err?.name !== "AbortError") {
-        console.error("[My Orders Fetch Error]", err);
-      }
+    } catch (err) {
+      console.error("[My Orders Fetch Error]", err);
     } finally {
-      if (!signal?.aborted) {
-        setLoading(false);
-      }
+      setLoading(false);
     }
   }, [page]);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchOrders(controller.signal);
+    fetchMyOrdersData(page, controller.signal)
+      .then((data) => {
+        if (Array.isArray(data.orders)) setOrders(data.orders);
+        if (data.pagination) setPagination(data.pagination);
+      })
+      .catch((err: unknown) => {
+        const isAbort = err instanceof Error && err.name === "AbortError";
+        if (!isAbort) {
+          console.error("[My Orders Fetch Error]", err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
     return () => controller.abort();
-  }, [fetchOrders]);
+  }, [page]);
 
   const handlePageChange = (nextPage: number) => {
     const clamped = Math.max(1, Math.min(pagination.totalPages, nextPage));
     if (clamped === page) return;
+    setLoading(true);
     setPage(clamped);
   };
 
@@ -114,49 +131,43 @@ export default function MyReceiptsPage() {
         <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
           My Receipts
         </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-1">
+        <p className="text-sm text-slate-500 mt-1">
           Access your transaction history, download GST receipts, or request refunds for paid orders
         </p>
       </div>
 
       {toast && (
-        <div className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center justify-between">
-          <span>{toast}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <FormAlert
+          type="success"
+          message={toast}
+          onDismiss={() => setToast(null)}
+        />
       )}
 
       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-4">
         {loading ? (
-          <TableSkeleton rows={10} cols={6} />
+          <TableSkeleton rows={10} cols={5} />
         ) : orders.length === 0 ? (
           <div className="py-12 text-center max-w-md mx-auto space-y-3">
             <Package className="w-12 h-12 text-slate-400 mx-auto" />
-            <h2 className="text-base font-bold text-slate-900">No Receipts Yet</h2>
-            <p className="text-xs text-slate-500">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">No Receipts Yet</h2>
+            <p className="text-sm text-slate-500">
               Make a purchase using checkout to see your official receipts here.
             </p>
             <Link
               href="/#products"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-xs"
             >
               <span>Explore Products</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="border-b border-slate-100 text-slate-400 font-medium">
+              <table className="w-full text-sm text-left">
+                <thead className="border-b border-slate-100 text-slate-500 text-xs font-semibold uppercase tracking-wider">
                   <tr>
-                    <th className="py-2.5 px-3">#</th>
                     <th className="py-2.5 px-3">Receipt / Order</th>
                     <th className="py-2.5 px-3">Date</th>
                     <th className="py-2.5 px-3">Amount</th>
@@ -165,7 +176,7 @@ export default function MyReceiptsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {orders.map((order, idx) => {
+                  {orders.map((order) => {
                     const orderId = order.id || order._id || "";
                     const statusLower = String(order.status || "").toLowerCase();
                     const isSuccess =
@@ -180,24 +191,19 @@ export default function MyReceiptsPage() {
                       Number(order.refundedAmount || 0),
                       order.refunds || []
                     );
-                    const statusMeta = getOrderStatusMeta(order.status);
                     const canRequestRefund =
                       (isSuccess || isPartiallyRefunded) &&
                       !summary.hasOpenRefund &&
                       summary.remainingRefundable >= 1;
-                    const rowIndex =
-                      (pagination.page - 1) * pagination.limit + idx + 1;
 
                     return (
                       <tr key={orderId} className="hover:bg-slate-50/70">
-                        <td className="py-3.5 px-3 text-slate-400">{rowIndex}</td>
-
                         <td className="py-3.5 px-3">
                           <div className="font-bold text-slate-900">
                             {order.invoiceNumber}
                           </div>
                           {order.product?.title && (
-                            <div className="text-[11px] text-slate-500 max-w-xs truncate mt-0.5">
+                            <div className="text-xs text-slate-500 max-w-xs truncate mt-0.5">
                               {order.product.title}
                             </div>
                           )}
@@ -218,7 +224,7 @@ export default function MyReceiptsPage() {
                             {formatINR(Number(order.amount))}
                           </div>
                           {summary.processedAmount > 0 && (
-                            <div className="text-[10px] font-semibold text-indigo-600 mt-0.5">
+                            <div className="text-xs font-semibold text-indigo-600 mt-0.5">
                               {formatINR(summary.processedAmount)} refunded
                             </div>
                           )}
@@ -226,13 +232,12 @@ export default function MyReceiptsPage() {
 
                         <td className="py-3.5 px-3">
                           <div className="flex flex-col items-start gap-1">
-                            <span
-                              className={`px-2.5 py-0.5 rounded text-[11px] font-semibold ${statusMeta.badgeClass}`}
-                            >
-                              {isSuccess ? "Successful" : statusMeta.label}
-                            </span>
+                            <OrderStatusBadge
+                              status={order.status}
+                              labelOverride={isSuccess ? "Successful" : undefined}
+                            />
                             {summary.hasOpenRefund && (
-                              <span className="text-[10px] font-semibold text-amber-700">
+                              <span className="text-xs font-semibold text-amber-700">
                                 Refund Requested
                               </span>
                             )}
@@ -274,7 +279,7 @@ export default function MyReceiptsPage() {
             </div>
 
             {/* Backend Pagination Controls */}
-            <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500">
+            <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-slate-500">
               <div>
                 Showing {startItem}-{endItem} of {pagination.totalCount} receipts
               </div>
@@ -283,7 +288,7 @@ export default function MyReceiptsPage() {
                   type="button"
                   disabled={pagination.page <= 1 || loading}
                   onClick={() => handlePageChange(page - 1)}
-                  className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
                   Prev
                 </button>
@@ -301,7 +306,7 @@ export default function MyReceiptsPage() {
                       type="button"
                       disabled={loading}
                       onClick={() => handlePageChange(item)}
-                      className={`px-2.5 py-1 rounded font-bold cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
                         item === pagination.page
                           ? "bg-blue-600 text-white"
                           : "border border-slate-200 hover:bg-slate-50 text-slate-600"
@@ -315,7 +320,7 @@ export default function MyReceiptsPage() {
                   type="button"
                   disabled={pagination.page >= pagination.totalPages || loading}
                   onClick={() => handlePageChange(page + 1)}
-                  className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
                   Next
                 </button>

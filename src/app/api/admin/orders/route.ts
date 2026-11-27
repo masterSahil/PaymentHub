@@ -1,52 +1,104 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getCurrentUser } from "@/lib/auth";
+import {
+  buildPaginationResult,
+  parsePaginationParams,
+  parseSortKey,
+  parseSortOrder,
+  requireAdmin,
+} from "@/lib/api-utils";
+import { getErrorMessage } from "@/lib/utils";
+
+type OrderSortKey =
+  | "invoiceNumber"
+  | "customer"
+  | "product"
+  | "amount"
+  | "status"
+  | "createdAt";
+
+const ORDER_SORT_KEYS = new Set<OrderSortKey>([
+  "invoiceNumber",
+  "customer",
+  "product",
+  "amount",
+  "status",
+  "createdAt",
+]);
+
+function buildOrderBy(
+  sortBy: OrderSortKey,
+  sortOrder: "asc" | "desc"
+): Prisma.OrderOrderByWithRelationInput[] {
+  switch (sortBy) {
+    case "invoiceNumber":
+      return [{ invoiceNumber: sortOrder }, { createdAt: "desc" }];
+    case "customer":
+      return [{ userRef: { name: sortOrder } }, { createdAt: "desc" }];
+    case "product":
+      return [{ productRef: { title: sortOrder } }, { createdAt: "desc" }];
+    case "amount":
+      return [{ amount: sortOrder }, { createdAt: "desc" }];
+    case "status":
+      return [{ status: sortOrder }, { createdAt: "desc" }];
+    case "createdAt":
+    default:
+      return [{ createdAt: sortOrder }, { id: "asc" }];
+  }
+}
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-    }
+    const auth = await requireAdmin();
+    if (auth.errorResponse) return auth.errorResponse;
 
     const searchParams = req.nextUrl.searchParams;
-    const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
-    const limit = Math.min(
-      50,
-      Math.max(1, Number.parseInt(searchParams.get("limit") || "10", 10) || 10)
-    );
+    const fetchAll = searchParams.get("all") === "true";
+    const { page, limit } = parsePaginationParams(searchParams);
     const search = (searchParams.get("search") || "").trim();
+    const sortBy = parseSortKey(
+      searchParams.get("sortBy"),
+      ORDER_SORT_KEYS,
+      "createdAt"
+    );
+    const sortOrder = parseSortOrder(searchParams.get("sortOrder"));
 
-    const where = search
+    const normalizedStatusSearch = search.toLowerCase().replace(/\s+/g, "_");
+    const numericSearch = Number(search);
+    const hasNumericSearch =
+      search.length > 0 && Number.isFinite(numericSearch) && numericSearch > 0;
+
+    const where: Prisma.OrderWhereInput = search
       ? {
           OR: [
-            { invoiceNumber: { contains: search, mode: "insensitive" as const } },
-            { razorpayOrderId: { contains: search, mode: "insensitive" as const } },
-            { razorpayPaymentId: { contains: search, mode: "insensitive" as const } },
-            { userRef: { is: { name: { contains: search, mode: "insensitive" as const } } } },
-            { userRef: { is: { email: { contains: search, mode: "insensitive" as const } } } },
-            { productRef: { is: { title: { contains: search, mode: "insensitive" as const } } } },
+            { invoiceNumber: { contains: search, mode: "insensitive" } },
+            { razorpayOrderId: { contains: search, mode: "insensitive" } },
+            { razorpayPaymentId: { contains: search, mode: "insensitive" } },
+            { status: { contains: normalizedStatusSearch, mode: "insensitive" } },
+            { userRef: { is: { name: { contains: search, mode: "insensitive" } } } },
+            { userRef: { is: { email: { contains: search, mode: "insensitive" } } } },
+            { productRef: { is: { title: { contains: search, mode: "insensitive" } } } },
+            ...(hasNumericSearch ? [{ amount: numericSearch }] : []),
           ],
         }
       : {};
 
-    const [totalCount, orders] = await Promise.all([
-      prisma.order.count({ where }),
-      prisma.order.findMany({
-        where,
-        include: {
-          refunds: {
-            orderBy: { createdAt: "desc" },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-    ]);
+    const totalCount = await prisma.order.count({ where });
+    const pagination = buildPaginationResult(page, limit, totalCount);
 
-    const totalPages = Math.max(1, Math.ceil(totalCount / limit));
-    const formatted = orders.map((o: any) => ({
+    const orders = await prisma.order.findMany({
+      where,
+      include: {
+        refunds: {
+          orderBy: { createdAt: "desc" },
+        },
+      },
+      orderBy: buildOrderBy(sortBy, sortOrder),
+      ...(fetchAll ? {} : { skip: pagination.skip, take: pagination.take }),
+    });
+
+    const formatted = orders.map((o) => ({
       ...o,
       _id: o.id,
     }));
@@ -55,14 +107,17 @@ export async function GET(req: NextRequest) {
       success: true,
       orders: formatted,
       pagination: {
-        page,
-        limit,
-        totalCount,
-        totalPages,
+        page: pagination.page,
+        limit: pagination.limit,
+        totalCount: pagination.totalCount,
+        totalPages: pagination.totalPages,
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Admin Orders GET Error]", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to load orders.") },
+      { status: 500 }
+    );
   }
 }

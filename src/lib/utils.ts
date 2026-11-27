@@ -25,9 +25,29 @@ export function formatDate(dateStringOrDate: string | Date): string {
   });
 }
 
+export function formatShortDate(
+  dateStringOrDate: string | Date,
+  locale: "en-US" | "en-IN" = "en-US"
+): string {
+  return new Date(dateStringOrDate).toLocaleDateString(locale, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 export function generateInvoiceNumber(): string {
   const year = new Date().getFullYear();
   const randomStr = Math.floor(100000 + Math.random() * 900000);
   return `INV-${year}-${randomStr}`;
+}
+
+export function getErrorMessage(
+  error: unknown,
+  fallback = "An unexpected error occurred."
+): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (typeof error === "string" && error.trim()) return error;
+  return fallback;
 }
 

@@ -1,244 +1,309 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import type { ColumnDef } from "@tanstack/react-table";
 import {
   ShoppingBag,
   CreditCard,
   CheckCircle2,
   Users,
+  RotateCcw,
+  ArrowUpRight,
+  Clock,
+  FileText,
 } from "lucide-react";
-import { StatCardsSkeleton, TableSkeleton } from "@/components/Skeletons";
-import { getOrderStatusMeta } from "@/lib/refund-status";
+import { StatCardsSkeleton } from "@/components/Skeletons";
+import AdminStatCard from "@/components/ui/AdminStatCard";
+import AdminDataTable, { type AdminColumnMeta } from "@/components/ui/AdminDataTable";
+import PaymentActivityChart, {
+  type DailyActivityPoint,
+} from "@/components/admin/PaymentActivityChart";
+import { RefundStatusBadge } from "@/components/ui/StatusBadge";
+import { formatINR, formatShortDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-interface DailyActivityPoint {
-  day: string;
+interface AdminStats {
+  totalOrders: number;
+  paidOrdersCount?: number;
+  totalRevenue: number;
+  successRate: number;
+  totalUsers: number;
+  totalProducts?: number;
+  weeklyVolume: number;
+  totalRefundedAmount?: number;
+  refundsAccepted?: number;
+  refundsPending?: number;
+  refundsRejected?: number;
+  dailyActivity: DailyActivityPoint[];
+}
+
+interface PendingRefundRow {
+  id: string;
+  orderId: string;
   amount: number;
-  heightPercent: number;
+  status: string;
+  reason: string;
+  createdAt: string;
+  order?: {
+    id: string;
+    invoiceNumber: string;
+    amount: number;
+    user?: { name?: string; email?: string };
+    product?: { title?: string };
+  };
 }
 
 export default function AdminDashboardPage() {
-  const [stats, setStats] = useState<any>(null);
-  const [recentOrders, setRecentOrders] = useState<any[]>([]);
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [pendingRefunds, setPendingRefunds] = useState<PendingRefundRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/admin/stats")
-      .then((r) => r.json())
+    fetch("/api/admin/stats", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data) => {
         if (data.stats) setStats(data.stats);
-        if (Array.isArray(data.recentOrders)) setRecentOrders(data.recentOrders);
+        if (Array.isArray(data.pendingRefunds)) {
+          setPendingRefunds(data.pendingRefunds);
+        }
       })
       .catch((err) => console.error("[Admin Dashboard Fetch Error]", err))
       .finally(() => setLoading(false));
   }, []);
 
+  const refundColumns = useMemo<ColumnDef<PendingRefundRow, unknown>[]>(
+    () => [
+      {
+        accessorFn: (row) => row.order?.invoiceNumber || row.orderId,
+        id: "invoice",
+        header: "Invoice",
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <div>
+              <Link
+                href={`/orders/${item.orderId}/receipt`}
+                className="font-semibold text-slate-900 hover:text-blue-600 transition-colors"
+              >
+                {item.order?.invoiceNumber || item.orderId}
+              </Link>
+              <div className="text-xs text-slate-400 mt-0.5">
+                {formatShortDate(item.createdAt, "en-IN")}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        accessorFn: (row) => row.order?.user?.name || "Customer",
+        id: "customer",
+        header: "Customer",
+        cell: ({ row }) => {
+          const user = row.original.order?.user;
+          return (
+            <div className="min-w-0">
+              <div className="font-medium text-slate-800 truncate max-w-[160px]">
+                {user?.name || "Customer"}
+              </div>
+              {user?.email && (
+                <div className="text-xs text-slate-400 truncate max-w-[160px]">
+                  {user.email}
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "amount",
+        header: "Amount",
+        cell: ({ row }) => (
+          <div>
+            <div className="font-bold text-slate-900 tabular-nums">
+              {formatINR(Number(row.original.amount))}
+            </div>
+            <div className="text-xs text-slate-400 tabular-nums">
+              of {formatINR(Number(row.original.order?.amount || 0))}
+            </div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "status",
+        header: "Status",
+        cell: ({ row }) => <RefundStatusBadge status={row.original.status} />,
+      },
+      {
+        id: "actions",
+        header: "Action",
+        enableSorting: false,
+        meta: { align: "right" } satisfies AdminColumnMeta,
+        cell: ({ row }) => (
+          <div className="inline-flex items-center justify-end gap-1.5">
+            <Link
+              href={`/orders/${row.original.orderId}/receipt`}
+              title="View receipt"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            >
+              <FileText className="w-4 h-4" />
+            </Link>
+            <Link
+              href="/admin/refunds"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition-colors"
+            >
+              <span>Review</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+        ),
+      },
+    ],
+    []
+  );
+
   const totalOrders = stats?.totalOrders ?? 0;
-  const totalRevenue = `₹${Number(stats?.totalRevenue ?? 0).toLocaleString("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  const paidOrdersCount = stats?.paidOrdersCount ?? 0;
+  const totalRevenue = formatINR(Number(stats?.totalRevenue ?? 0));
   const successRate = `${stats?.successRate ?? 0}%`;
   const totalCustomers = Number(stats?.totalUsers ?? 0);
+  const totalProducts = Number(stats?.totalProducts ?? 0);
   const weeklyVolume = Number(stats?.weeklyVolume ?? 0);
+  const totalRefunded = formatINR(Number(stats?.totalRefundedAmount ?? 0));
+  const refundsAccepted = Number(stats?.refundsAccepted ?? 0);
+  const refundsPending = Number(stats?.refundsPending ?? 0);
+  const refundsRejected = Number(stats?.refundsRejected ?? 0);
   const dailyActivity: DailyActivityPoint[] = Array.isArray(stats?.dailyActivity)
     ? stats.dailyActivity
     : [];
 
   return (
-    <div className="space-y-6 max-w-7xl">
+    <div className="space-y-6 w-full">
       {/* Top Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-            Admin Dashboard
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Live overview of your store activity
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 bg-white px-3 py-1.5 rounded-full border border-slate-200/90 shadow-2xs">
-          <div className="w-6 h-6 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center">
-            A
-          </div>
-          <span className="text-xs font-semibold text-slate-800">Admin</span>
-        </div>
+      <div>
+        <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
+          Admin Dashboard
+        </h1>
+        <p className="text-sm text-slate-500 mt-1">
+          Live overview of your store activity
+        </p>
       </div>
 
+      {/* 5 Stat Cards in 1 Row */}
       {loading ? (
-        <div className="space-y-6">
-          <StatCardsSkeleton count={4} />
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs">
-              <TableSkeleton rows={5} cols={4} />
-            </div>
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-4 animate-pulse">
-              <div className="h-4 w-44 rounded bg-slate-200" />
-              <div className="h-48 flex items-end justify-between gap-3 px-2 border-b border-slate-100">
-                {[45, 70, 35, 85, 55, 65, 90].map((h, i) => (
-                  <div key={i} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
-                    <div className="w-full max-w-[28px] rounded-t-md bg-slate-200" style={{ height: `${h}%` }} />
-                    <div className="h-2.5 w-8 rounded bg-slate-200/70" />
-                  </div>
-                ))}
-              </div>
-              <div className="h-3 w-full rounded bg-slate-200/70" />
-            </div>
-          </div>
-        </div>
+        <StatCardsSkeleton count={5} />
       ) : (
-        <>
-          {/* 4 Stat Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-3">
-              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                <ShoppingBag className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-medium text-slate-500">Total Orders</div>
-                <div className="text-2xl font-black text-slate-900 mt-1">{totalOrders}</div>
-              </div>
-            </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <AdminStatCard
+            label="Total Orders"
+            value={totalOrders}
+            tone="blue"
+            icon={<ShoppingBag className="w-4 h-4" />}
+            hint={<span>{paidOrdersCount} captured orders</span>}
+          />
 
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-3">
-              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                <CreditCard className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-medium text-slate-500">Total Revenue</div>
-                <div className="text-2xl font-black text-slate-900 mt-1">{totalRevenue}</div>
-              </div>
-            </div>
+          <AdminStatCard
+            label="Total Revenue"
+            value={totalRevenue}
+            tone="blue"
+            icon={<CreditCard className="w-4 h-4" />}
+            hint={
+              <span>
+                ₹{weeklyVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })} in last 7 days
+              </span>
+            }
+          />
 
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-3">
-              <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                <CheckCircle2 className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-medium text-slate-500">Successful Payments</div>
-                <div className="text-2xl font-black text-slate-900 mt-1">{successRate}</div>
-              </div>
-            </div>
+          <AdminStatCard
+            label="Successful Payments"
+            value={successRate}
+            tone="blue"
+            icon={<CheckCircle2 className="w-4 h-4" />}
+            hint={
+              <span>
+                {paidOrdersCount} of {totalOrders} orders settled
+              </span>
+            }
+          />
 
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-3">
-              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                <Users className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-medium text-slate-500">Total Customers</div>
-                <div className="text-2xl font-black text-slate-900 mt-1">
-                  {totalCustomers.toLocaleString("en-IN")}
-                </div>
-              </div>
-            </div>
-          </div>
+          <AdminStatCard
+            label="Total Customers"
+            value={totalCustomers.toLocaleString("en-IN")}
+            tone="blue"
+            icon={<Users className="w-4 h-4" />}
+            hint={<span>{totalProducts} active catalog items</span>}
+          />
 
-          {/* Grid: Recent Orders & Real 7-Day Payment Activity */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-900">Recent Orders</h2>
+          <AdminStatCard
+            label="Total Refunded"
+            value={totalRefunded}
+            tone="blue"
+            icon={<RotateCcw className="w-4 h-4" />}
+            hint={
+              <span>
+                {refundsAccepted} accepted · {refundsPending} pending · {refundsRejected} rejected
+              </span>
+            }
+          />
+        </div>
+      )}
+
+      {/* Pending Refund Requests Table & Recharts 7-Day Payment Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-7 flex flex-col [&>*]:flex-1">
+          <AdminDataTable
+            data={pendingRefunds}
+            columns={refundColumns}
+            getRowId={(row) => row.id}
+            loading={loading}
+            skeletonRows={4}
+            skeletonCols={5}
+            title="Pending Refund Requests"
+            badgeCount={refundsPending}
+            subtitle="Customer refund appeals awaiting review or gateway settlement"
+            minBodyHeightClass="min-h-[260px]"
+            emptyIcon={<Clock className="w-5 h-5" />}
+            emptyTitle="No pending refund requests"
+            emptyDescription="All customer refund appeals have been reviewed and settled."
+            emptyAction={
+              <Link
+                href="/admin/refunds"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:text-blue-600 text-sm font-semibold text-slate-700 transition-colors shadow-2xs"
+              >
+                <span>Browse Refund History</span>
+                <ArrowUpRight className="w-4 h-4" />
+              </Link>
+            }
+            footer={
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-slate-500">
+                  {refundsPending > 0
+                    ? `Showing ${pendingRefunds.length} of ${refundsPending} pending ${
+                        refundsPending === 1 ? "request" : "requests"
+                      }`
+                    : "Queue clear — all appeals resolved"}
+                </span>
                 <Link
-                  href="/admin/orders"
-                  className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1"
+                  href="/admin/refunds"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-600 text-sm font-semibold text-slate-700 shadow-2xs transition-colors"
                 >
-                  <span>View All</span>
-                  <ArrowRight className="w-3 h-3" />
+                  <span>Full Refunds Workspace</span>
+                  <ArrowUpRight className="w-4 h-4" />
                 </Link>
               </div>
+            }
+          />
+        </div>
 
-              {recentOrders.length === 0 ? (
-                <div className="py-12 text-center text-xs text-slate-400">
-                  No orders recorded yet.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead className="border-b border-slate-100 text-slate-400 font-medium">
-                      <tr>
-                        <th className="py-2.5 px-3">Order #</th>
-                        <th className="py-2.5 px-3">Customer</th>
-                        <th className="py-2.5 px-3">Amount</th>
-                        <th className="py-2.5 px-3 text-right">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {recentOrders.map((order) => {
-                        const statusMeta = getOrderStatusMeta(order.status);
-
-                        return (
-                          <tr key={order.id} className="hover:bg-slate-50/70">
-                            <td className="py-3 px-3 font-semibold text-slate-800">
-                              {order.invoiceNumber}
-                            </td>
-                            <td className="py-3 px-3 text-slate-600">
-                              {order.user?.name || "Customer"}
-                            </td>
-                            <td className="py-3 px-3 font-bold text-slate-900">
-                              ₹{Number(order.amount).toFixed(2)}
-                            </td>
-                            <td className="py-3 px-3 text-right">
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${statusMeta.badgeClass}`}
-                              >
-                                {statusMeta.label}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-4">
-              <h2 className="text-sm font-bold text-slate-900">Payment Activity (Last 7 Days)</h2>
-
-              <div className="h-48 pt-6 flex items-end justify-between gap-3 px-2 border-b border-slate-100">
-                {dailyActivity.map((bar, i) => (
-                  <div
-                    key={i}
-                    className="flex-1 flex flex-col items-center gap-2 h-full justify-end group"
-                    title={`${bar.day}: ₹${bar.amount.toFixed(2)}`}
-                  >
-                    <div
-                      className={`w-full max-w-[28px] rounded-t-md transition-all duration-300 ${
-                        bar.amount > 0
-                          ? "bg-blue-500 group-hover:bg-blue-600"
-                          : "bg-slate-200"
-                      }`}
-                      style={{ height: `${bar.heightPercent}%` }}
-                    />
-                    <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">
-                      {bar.day}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-                <span>Weekly Volume</span>
-                <span className="font-bold text-slate-900">
-                  ₹{weeklyVolume.toLocaleString("en-IN", { minimumFractionDigits: 2 })} captured
-                </span>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
+        <div className="lg:col-span-5 flex flex-col [&>*]:flex-1">
+          <PaymentActivityChart
+            data={dailyActivity}
+            weeklyVolume={weeklyVolume}
+            loading={loading}
+          />
+        </div>
+      </div>
     </div>
-  );
-}
-
-function ArrowRight({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className}>
-      <path d="M5 12h14M12 5l7 7-7 7" />
-    </svg>
   );
 }

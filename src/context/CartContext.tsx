@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useSyncExternalStore } from "react";
 
 export interface CartItem {
   id: string;
@@ -25,77 +25,114 @@ interface CartContextType {
   totalAmount: number;
 }
 
+const CART_STORAGE_KEY = "apexvault_cart";
+const EMPTY_CART: CartItem[] = [];
+const cartListeners = new Set<() => void>();
+let cachedRawCart: string | null = null;
+let cachedParsedCart: CartItem[] = EMPTY_CART;
+
+function readCartSnapshot(): CartItem[] {
+  if (typeof window === "undefined") return EMPTY_CART;
+  try {
+    const raw = localStorage.getItem(CART_STORAGE_KEY);
+    if (raw === cachedRawCart) {
+      return cachedParsedCart;
+    }
+    cachedRawCart = raw;
+    if (!raw) {
+      cachedParsedCart = EMPTY_CART;
+      return cachedParsedCart;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    cachedParsedCart = Array.isArray(parsed) ? (parsed as CartItem[]) : EMPTY_CART;
+    return cachedParsedCart;
+  } catch (e) {
+    console.error("Failed to load cart from localStorage", e);
+    return EMPTY_CART;
+  }
+}
+
+function writeCartSnapshot(nextCart: CartItem[]) {
+  const serialized = JSON.stringify(nextCart);
+  cachedRawCart = serialized;
+  cachedParsedCart = nextCart;
+  try {
+    localStorage.setItem(CART_STORAGE_KEY, serialized);
+  } catch (e) {
+    console.error("Failed to save cart to localStorage", e);
+  }
+  cartListeners.forEach((listener) => listener());
+}
+
+function subscribeToCart(listener: () => void): () => void {
+  cartListeners.add(listener);
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === CART_STORAGE_KEY || e.key === null) {
+      listener();
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", handleStorage);
+  }
+  return () => {
+    cartListeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", handleStorage);
+    }
+  };
+}
+
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [isInitialized, setIsInitialized] = useState(false);
-
-  // Load cart from localStorage on mount
-  useEffect(() => {
-    try {
-      const savedCart = localStorage.getItem("apexvault_cart");
-      if (savedCart) {
-        setCart(JSON.parse(savedCart));
-      }
-    } catch (e) {
-      console.error("Failed to load cart from localStorage", e);
-    } finally {
-      setIsInitialized(true);
-    }
-  }, []);
-
-  // Save cart to localStorage on change
-  useEffect(() => {
-    if (!isInitialized) return;
-    try {
-      localStorage.setItem("apexvault_cart", JSON.stringify(cart));
-    } catch (e) {
-      console.error("Failed to save cart to localStorage", e);
-    }
-  }, [cart, isInitialized]);
+  const cart = useSyncExternalStore(
+    subscribeToCart,
+    readCartSnapshot,
+    () => EMPTY_CART
+  );
 
   const addToCart = (product: Omit<CartItem, "quantity"> & { quantity?: number }) => {
-    setCart((prev) => {
-      const existingIndex = prev.findIndex((item) => item.id === product.id);
-      const qtyToAdd = product.quantity || 1;
-      if (existingIndex > -1) {
-        const next = [...prev];
-        next[existingIndex] = {
-          ...next[existingIndex],
-          quantity: next[existingIndex].quantity + qtyToAdd,
-        };
-        return next;
-      }
-      return [...prev, { ...product, quantity: qtyToAdd }];
-    });
+    const prev = readCartSnapshot();
+    const existingIndex = prev.findIndex((item) => item.id === product.id);
+    const qtyToAdd = product.quantity || 1;
+    if (existingIndex > -1) {
+      const next = [...prev];
+      next[existingIndex] = {
+        ...next[existingIndex],
+        quantity: next[existingIndex].quantity + qtyToAdd,
+      };
+      writeCartSnapshot(next);
+      return;
+    }
+    writeCartSnapshot([...prev, { ...product, quantity: qtyToAdd }]);
   };
 
   const removeFromCart = (id: string) => {
-    setCart((prev) => prev.filter((item) => item.id !== id));
+    writeCartSnapshot(readCartSnapshot().filter((item) => item.id !== id));
   };
 
   const updateQuantity = (id: string, deltaOrValue: number, isAbsolute = false) => {
-    setCart((prev) => {
-      return prev
-        .map((item) => {
-          if (item.id === id) {
-            const newQty = isAbsolute ? deltaOrValue : item.quantity + deltaOrValue;
-            return { ...item, quantity: newQty };
-          }
-          return item;
-        })
-        .filter((item) => item.quantity > 0);
-    });
+    const next = readCartSnapshot()
+      .map((item) => {
+        if (item.id === id) {
+          const newQty = isAbsolute ? deltaOrValue : item.quantity + deltaOrValue;
+          return { ...item, quantity: newQty };
+        }
+        return item;
+      })
+      .filter((item) => item.quantity > 0);
+    writeCartSnapshot(next);
   };
 
   const clearCart = () => {
-    setCart([]);
+    cachedRawCart = null;
+    cachedParsedCart = EMPTY_CART;
     try {
-      localStorage.removeItem("apexvault_cart");
+      localStorage.removeItem(CART_STORAGE_KEY);
     } catch (e) {
       console.error("Failed to clear cart from localStorage", e);
     }
+    cartListeners.forEach((listener) => listener());
   };
 
   const totalItems = cart.reduce((acc, item) => acc + item.quantity, 0);

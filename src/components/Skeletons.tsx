@@ -1,14 +1,22 @@
 import React from "react";
 
-export function ProductGridSkeleton({ count = 6 }: { count?: number }) {
+export function ProductGridSkeleton({
+  count = 6,
+  compact = false,
+}: {
+  count?: number;
+  compact?: boolean;
+}) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+    <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${compact ? "gap-5" : "gap-6"}`}>
       {Array.from({ length: count }).map((_, idx) => (
         <div
           key={idx}
-          className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-4 animate-pulse"
+          className={`bg-white rounded-2xl border border-slate-200/90 animate-pulse ${
+            compact ? "p-4 space-y-2.5" : "p-5 space-y-4"
+          }`}
         >
-          <div className="h-44 w-full rounded-xl bg-slate-200/70" />
+          <div className={`${compact ? "h-32" : "h-44"} w-full rounded-xl bg-slate-200/70`} />
           <div className="space-y-2">
             <div className="h-3 w-20 rounded bg-slate-200/70" />
             <div className="h-4 w-3/4 rounded bg-slate-200" />
@@ -26,18 +34,23 @@ export function ProductGridSkeleton({ count = 6 }: { count?: number }) {
 }
 
 export function StatCardsSkeleton({ count = 4 }: { count?: number }) {
+  const colsClass =
+    count === 5
+      ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-5"
+      : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4";
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div className={`grid ${colsClass} gap-4`}>
       {Array.from({ length: count }).map((_, idx) => (
         <div
           key={idx}
-          className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3 animate-pulse"
+          className="bg-white rounded-2xl border border-slate-200/90 p-5 flex flex-col justify-between gap-3 animate-pulse"
         >
-          <div className="w-8 h-8 rounded-xl bg-slate-200/80" />
-          <div className="space-y-2">
-            <div className="h-3 w-24 rounded bg-slate-200/70" />
-            <div className="h-7 w-28 rounded bg-slate-200" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="h-3 w-24 rounded bg-slate-200/80 mt-1" />
+            <div className="w-8 h-8 rounded-lg bg-slate-200/80 shrink-0" />
           </div>
+          <div className="h-7 w-24 rounded bg-slate-200" />
+          <div className="h-3.5 w-32 rounded bg-slate-200/70" />
         </div>
       ))}
     </div>
@@ -87,7 +100,7 @@ export function ListRowsSkeleton({ rows = 5 }: { rows?: number }) {
           </div>
           <div className="flex items-center gap-6">
             <div className="h-4 w-20 rounded bg-slate-200" />
-            <div className="h-6 w-20 rounded-md bg-slate-200/80" />
+            <div className="h-6 w-20 rounded-lg bg-slate-200/80" />
             <div className="h-8 w-24 rounded-lg bg-slate-200/80" />
           </div>
         </div>
@@ -103,7 +116,7 @@ export function ReceiptSkeleton() {
         <div className="h-4 w-28 rounded bg-slate-200" />
         <div className="h-9 w-32 rounded-xl bg-slate-200" />
       </div>
-      <div className="rounded-[26px] bg-white border border-slate-200 p-6 sm:p-9 space-y-6">
+      <div className="rounded-2xl bg-white border border-slate-200 p-6 sm:p-9 space-y-6">
         <div className="flex flex-col items-center space-y-3 py-4">
           <div className="w-20 h-20 rounded-full bg-slate-200" />
           <div className="h-6 w-48 rounded bg-slate-200" />
@@ -121,7 +134,7 @@ export function ReceiptSkeleton() {
 
 export function CardSkeleton() {
   return (
-    <div className="w-full max-w-md mx-auto rounded-3xl bg-white border border-slate-200 p-8 space-y-5 animate-pulse">
+    <div className="w-full max-w-md mx-auto rounded-2xl bg-white border border-slate-200 p-8 space-y-5 animate-pulse">
       <div className="flex items-center gap-3">
         <div className="w-12 h-12 rounded-2xl bg-slate-200" />
         <div className="space-y-2 flex-1">

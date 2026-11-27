@@ -29,6 +29,72 @@ export interface CreateRazorpayRefundParams {
   notes?: Record<string, string>;
 }
 
+export interface RazorpayAcquirerData {
+  rrn?: string | null;
+  arn?: string | null;
+  utr?: string | null;
+  bank_transaction_id?: string | null;
+  upi_transaction_id?: string | null;
+  auth_code?: string | null;
+  [key: string]: unknown;
+}
+
+export interface RazorpayPaymentEntity {
+  id?: string;
+  order_id?: string;
+  status?: string;
+  method?: string;
+  bank?: string | null;
+  vpa?: string | null;
+  wallet?: string | null;
+  card?: {
+    network?: string;
+    last4?: string;
+    type?: string;
+    issuer?: string;
+  } | null;
+  contact?: string | number | null;
+  email?: string | null;
+  acquirer_data?: RazorpayAcquirerData | null;
+  fee?: number | null;
+  tax?: number | null;
+  created_at?: number;
+  error_code?: string | null;
+  error_description?: string | null;
+  error_reason?: string | null;
+  error_source?: string | null;
+  error_step?: string | null;
+  notes?: Record<string, unknown> | null;
+}
+
+export interface RazorpayRefundEntity {
+  id?: string;
+  payment_id?: string;
+  amount?: number;
+  currency?: string;
+  status?: string;
+  speed_requested?: string | null;
+  speed_processed?: string | null;
+  acquirer_data?: RazorpayAcquirerData | null;
+  notes?: Record<string, unknown> | null;
+}
+
+export function extractAcquirerRrn(
+  acquirerData?: RazorpayAcquirerData | null
+): string | null {
+  if (!acquirerData) return null;
+  const raw = acquirerData.rrn || acquirerData.arn || acquirerData.utr;
+  return raw ? String(raw) : null;
+}
+
+export function mapRazorpayRefundStatus(
+  status?: string | null
+): "processed" | "failed" | "pending" {
+  if (status === "processed") return "processed";
+  if (status === "failed") return "failed";
+  return "pending";
+}
+
 export interface RazorpayPaymentDetailsPayload {
   paidAt: string;
   failedAt?: string;
@@ -184,7 +250,7 @@ export function verifyRazorpayWebhookSignature(
  * Extracts normalized, receipt-ready payment metadata from a Razorpay payment entity.
  */
 export function buildRazorpayPaymentDetails(
-  rzpPayment: any,
+  rzpPayment: RazorpayPaymentEntity | null | undefined,
   verifiedVia: string
 ): RazorpayPaymentDetailsPayload {
   const method = rzpPayment?.method ? String(rzpPayment.method).toLowerCase() : undefined;
@@ -226,7 +292,7 @@ export function buildRazorpayPaymentDetails(
  * Extracts normalized failure metadata from a Razorpay failed payment entity.
  */
 export function buildRazorpayFailureDetails(
-  rzpPayment: any,
+  rzpPayment: RazorpayPaymentEntity | null | undefined,
   fallbackError: {
     code?: string;
     description?: string;

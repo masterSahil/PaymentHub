@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import {
   buildRazorpayPaymentDetails,
   fetchRazorpayPayment,
   verifyRazorpayPaymentSignature,
+  type RazorpayPaymentEntity,
 } from "@/lib/razorpay";
+import { getErrorMessage } from "@/lib/utils";
 
 /**
  * ==============================================================================
@@ -85,7 +88,9 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Fetch rich payment metadata from Razorpay for official GST receipt
-    const rzpPayment = await fetchRazorpayPayment(razorpay_payment_id);
+    const rzpPayment = (await fetchRazorpayPayment(
+      razorpay_payment_id
+    )) as unknown as RazorpayPaymentEntity;
     const paymentDetails = buildRazorpayPaymentDetails(
       rzpPayment,
       "checkout_callback"
@@ -101,7 +106,7 @@ export async function POST(req: NextRequest) {
         status: "paid",
         razorpayPaymentId: razorpay_payment_id,
         razorpaySignature: razorpay_signature,
-        paymentDetails,
+        paymentDetails: paymentDetails as unknown as Prisma.InputJsonValue,
       },
     });
 
@@ -110,10 +115,10 @@ export async function POST(req: NextRequest) {
       orderId: order.id,
       status: "paid",
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[Razorpay Verify Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to verify Razorpay payment." },
+      { error: getErrorMessage(error, "Failed to verify Razorpay payment.") },
       { status: 500 }
     );
   }

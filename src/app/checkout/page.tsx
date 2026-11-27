@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Script from "next/script";
 import { useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
+import { getErrorMessage } from "@/lib/utils";
 import {
   ShieldCheck,
   Lock,
@@ -23,16 +24,32 @@ interface RazorpaySuccessResponse {
   razorpay_signature: string;
 }
 
+interface RazorpayFailedResponse {
+  error?: {
+    code?: string;
+    description?: string;
+    reason?: string;
+    source?: string;
+    step?: string;
+    metadata?: {
+      order_id?: string;
+      payment_id?: string;
+    };
+  };
+}
+
 interface RazorpayInstance {
   open: () => void;
-  on: (event: string, cb: (res: any) => void) => void;
+  on: (event: string, cb: (res: RazorpayFailedResponse) => void) => void;
 }
 
 declare global {
   interface Window {
-    Razorpay?: new (options: Record<string, any>) => RazorpayInstance;
+    Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
   }
 }
+
+const emptySubscribe = () => () => {};
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -40,14 +57,13 @@ export default function CheckoutPage() {
     useCart();
   const [submitting, setSubmitting] = useState(false);
   const [scriptLoaded, setScriptLoaded] = useState(false);
+  const razorpayGlobalReady = useSyncExternalStore(
+    emptySubscribe,
+    () => typeof window !== "undefined" && Boolean(window.Razorpay),
+    () => false
+  );
   const [error, setError] = useState<string | null>(null);
   const [failedOrderId, setFailedOrderId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.Razorpay) {
-      setScriptLoaded(true);
-    }
-  }, []);
 
   const handleCheckout = async () => {
     if (cart.length === 0) return;
@@ -144,8 +160,8 @@ export default function CheckoutPage() {
                 data.orderId
               )}&ref=${encodeURIComponent(data.invoiceNumber)}&amount=${data.amount}`
             );
-          } catch (verifyErr: any) {
-            setError(verifyErr.message || "Could not verify payment.");
+          } catch (verifyErr: unknown) {
+            setError(getErrorMessage(verifyErr, "Could not verify payment."));
             setSubmitting(false);
           }
         },
@@ -153,7 +169,7 @@ export default function CheckoutPage() {
 
       // 5. Open Razorpay Checkout modal & listen for failure events
       const rzp = new window.Razorpay(options);
-      rzp.on("payment.failed", async (failedRes: any) => {
+      rzp.on("payment.failed", async (failedRes: RazorpayFailedResponse) => {
         const err = failedRes?.error || {};
         const desc = err.description || "Payment failed. Please try again.";
 
@@ -183,8 +199,10 @@ export default function CheckoutPage() {
         setSubmitting(false);
       });
       rzp.open();
-    } catch (err: any) {
-      setError(err.message || "An unexpected error occurred during checkout.");
+    } catch (err: unknown) {
+      setError(
+        getErrorMessage(err, "An unexpected error occurred during checkout.")
+      );
       setSubmitting(false);
     }
   };
@@ -206,15 +224,15 @@ export default function CheckoutPage() {
             <ShoppingBag className="w-8 h-8" />
           </div>
           <h2 className="text-lg font-bold text-slate-900">Your Cart is Empty</h2>
-          <p className="text-xs text-slate-500">
-            You haven't added any items to your cart yet. Browse our products to find premium tech.
+          <p className="text-sm text-slate-500">
+            You haven&apos;t added any items to your cart yet. Browse our products to find premium tech.
           </p>
           <Link
             href="/#products"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-xs"
           >
             <span>Explore Products</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
       ) : (
@@ -244,55 +262,55 @@ export default function CheckoutPage() {
 
                   {/* Details */}
                   <div className="flex-1 min-w-0">
-                    <h3 className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
+                    <h3 className="font-semibold text-slate-900 text-sm sm:text-base truncate">
                       {item.title}
                     </h3>
-                    <p className="text-[11px] text-slate-500 truncate mb-1">
+                    <p className="text-xs text-slate-500 truncate mb-1">
                       {item.description || "Developer hardware & software."}
                     </p>
 
                     {/* Quantity Selector: [ - ] qty [ + ] */}
                     <div className="flex items-center gap-2 mt-2">
-                      <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50">
+                      <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50">
                         <button
                           type="button"
                           onClick={() => updateQuantity(item.id, -1)}
-                          className="p-1 hover:bg-slate-200 text-slate-600 rounded-l-lg transition-colors cursor-pointer"
+                          className="p-1.5 hover:bg-slate-200 text-slate-600 rounded-l-xl transition-colors cursor-pointer"
                           aria-label="Decrease quantity"
                         >
-                          <Minus className="w-3 h-3" />
+                          <Minus className="w-3.5 h-3.5" />
                         </button>
-                        <span className="px-3 text-xs font-semibold text-slate-800">
+                        <span className="px-3 text-sm font-semibold text-slate-800">
                           {item.quantity}
                         </span>
                         <button
                           type="button"
                           onClick={() => updateQuantity(item.id, 1)}
-                          className="p-1 hover:bg-slate-200 text-slate-600 rounded-r-lg transition-colors cursor-pointer"
+                          className="p-1.5 hover:bg-slate-200 text-slate-600 rounded-r-xl transition-colors cursor-pointer"
                           aria-label="Increase quantity"
                         >
-                          <Plus className="w-3 h-3" />
+                          <Plus className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
                       <button
                         type="button"
                         onClick={() => removeFromCart(item.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-500 transition-colors rounded-md"
+                        className="p-1.5 text-slate-400 hover:text-rose-500 transition-colors rounded-lg"
                         title="Remove from cart"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
                   {/* Price per line */}
                   <div className="text-right shrink-0">
-                    <div className="font-bold text-slate-900 text-xs sm:text-sm">
+                    <div className="font-bold text-slate-900 text-sm sm:text-base">
                       ₹{(item.price * item.quantity).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                     </div>
                     {item.quantity > 1 && (
-                      <div className="text-[10px] text-slate-400">
+                      <div className="text-xs text-slate-400">
                         ₹{item.price.toFixed(2)} each
                       </div>
                     )}
@@ -302,7 +320,7 @@ export default function CheckoutPage() {
             </div>
 
             {/* Calculations Breakdown */}
-            <div className="border-t border-slate-100 pt-4 space-y-2 text-xs">
+            <div className="border-t border-slate-100 pt-4 space-y-2 text-sm">
               <div className="flex justify-between text-slate-600">
                 <span>Subtotal</span>
                 <span className="font-medium text-slate-900">
@@ -315,16 +333,16 @@ export default function CheckoutPage() {
                   ₹{vatAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                 </span>
               </div>
-              <div className="border-t border-slate-100 pt-3 flex justify-between items-center text-sm">
+              <div className="border-t border-slate-100 pt-3 flex justify-between items-center text-base">
                 <span className="font-bold text-slate-900">Total</span>
-                <span className="text-lg font-black text-blue-600">
+                <span className="text-lg font-extrabold text-blue-600">
                   ₹{totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                 </span>
               </div>
             </div>
 
             {/* Trust badge */}
-            <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100 flex items-center gap-2.5 text-xs text-slate-700">
+            <div className="p-3.5 bg-blue-50/60 rounded-xl border border-blue-100 flex items-center gap-2.5 text-sm text-slate-700">
               <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
               <span>Your payment is secure and encrypted with Razorpay</span>
             </div>
@@ -332,7 +350,7 @@ export default function CheckoutPage() {
 
           {/* Right Column: Payment Method Card */}
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs">
-            <h2 className="text-base font-bold text-slate-900">Payment Method</h2>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">Payment Method</h2>
 
             {/* Radio: Selected Razorpay */}
             <div className="p-3.5 rounded-xl border-2 border-blue-600 bg-blue-50/30 flex items-center justify-between">
@@ -343,13 +361,13 @@ export default function CheckoutPage() {
                   defaultChecked
                   className="w-4 h-4 text-blue-600 focus:ring-blue-500 accent-blue-600"
                 />
-                <span className="font-semibold text-slate-900 text-xs sm:text-sm">
+                <span className="font-semibold text-slate-900 text-sm">
                   Pay with Razorpay
                 </span>
               </label>
 
-              <div className="flex items-center gap-1.5 font-bold text-slate-800 text-xs">
-                <span className="w-5 h-5 rounded bg-blue-600 text-white font-bold text-[10px] flex items-center justify-center">
+              <div className="flex items-center gap-1.5 font-bold text-slate-800 text-sm">
+                <span className="w-5 h-5 rounded-lg bg-blue-600 text-white font-bold text-xs flex items-center justify-center">
                   R
                 </span>
                 <span>Razorpay</span>
@@ -358,8 +376,8 @@ export default function CheckoutPage() {
 
             {/* Checkout Information bullets */}
             <div className="space-y-3 pt-1">
-              <h3 className="font-semibold text-xs text-slate-800">Checkout Information</h3>
-              <ul className="space-y-2 text-xs text-slate-600">
+              <h3 className="font-semibold text-sm text-slate-800">Checkout Information</h3>
+              <ul className="space-y-2 text-sm text-slate-600">
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                   <span>Secure 256-bit encrypted checkout</span>
@@ -371,14 +389,16 @@ export default function CheckoutPage() {
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                   <span>
-                    {scriptLoaded ? "Razorpay Checkout ready" : "Powered by Razorpay"}
+                    {scriptLoaded || razorpayGlobalReady
+                      ? "Razorpay Checkout ready"
+                      : "Powered by Razorpay"}
                   </span>
                 </li>
               </ul>
             </div>
 
             {error && (
-              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs space-y-1.5">
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm space-y-1.5">
                 <p>{error}</p>
                 {failedOrderId && (
                   <Link
@@ -413,10 +433,10 @@ export default function CheckoutPage() {
             </button>
 
             <div className="text-center space-y-3 pt-1">
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs text-slate-400">
                 By proceeding, you agree to our{" "}
                 <Link href="/#terms" className="underline hover:text-slate-600">
-                  Terms & Conditions
+                  Terms &amp; Conditions
                 </Link>{" "}
                 and{" "}
                 <Link href="/#privacy" className="underline hover:text-slate-600">
@@ -427,7 +447,7 @@ export default function CheckoutPage() {
               <div>
                 <Link
                   href="/#products"
-                  className="text-xs text-slate-500 hover:text-blue-600 font-medium transition-colors"
+                  className="text-sm text-slate-500 hover:text-blue-600 font-medium transition-colors"
                 >
                   ← Continue Shopping
                 </Link>
@@ -435,17 +455,17 @@ export default function CheckoutPage() {
             </div>
 
             {/* Bottom Payment Card Logos */}
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-center gap-4 text-xs font-bold text-slate-400">
-              <span className="px-2 py-0.5 rounded border border-slate-200 text-blue-900 font-black text-[10px]">
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-center gap-3 text-xs font-bold text-slate-400">
+              <span className="px-2 py-0.5 rounded-lg border border-slate-200 text-blue-900 font-extrabold text-xs">
                 VISA
               </span>
-              <span className="px-2 py-0.5 rounded border border-slate-200 text-orange-600 font-black text-[10px]">
+              <span className="px-2 py-0.5 rounded-lg border border-slate-200 text-orange-600 font-extrabold text-xs">
                 mastercard
               </span>
-              <span className="px-2 py-0.5 rounded border border-slate-200 text-black font-semibold text-[10px]">
+              <span className="px-2 py-0.5 rounded-lg border border-slate-200 text-black font-semibold text-xs">
                  Pay
               </span>
-              <span className="px-2 py-0.5 rounded border border-slate-200 text-slate-700 font-semibold text-[10px]">
+              <span className="px-2 py-0.5 rounded-lg border border-slate-200 text-slate-700 font-semibold text-xs">
                 G Pay
               </span>
             </div>

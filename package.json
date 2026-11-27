@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "@tanstack/react-table": "^8.21.3",
     "@types/pg": "^8.23.1",
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",
@@ -30,6 +31,7 @@
     "razorpay": "^2.9.8",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "recharts": "^3.11.1",
     "tailwind-merge": "^3.7.1"
   },
   "devDependencies": {

@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as {
-  prismaClient: any | undefined;
+  prismaClient: ReturnType<typeof createPrismaClient> | undefined;
 };
 
 function createPrismaClient() {
