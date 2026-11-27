@@ -77,34 +77,34 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-[calc(100vh-12rem)] flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-8 shadow-xs">
+      <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-8 shadow-xs">
         <div className="text-center mb-6">
           <div className="h-10 w-10 rounded-xl bg-blue-600 mx-auto flex items-center justify-center text-white mb-3 shadow-xs">
             <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
               <path d="M12 2L2 22h4.5l2.5-5.5h6l2.5 5.5H22L12 2zm0 6.5l2 4.5h-4l2-4.5z" />
             </svg>
           </div>
-          <h1 className="text-xl font-bold text-slate-900">Sign In to ApexVault</h1>
-          <p className="text-xs text-slate-500 mt-1">Access your purchases, invoices, and receipts</p>
+          <h1 className="text-2xl font-bold text-slate-900">Sign In to ApexVault</h1>
+          <p className="text-sm text-slate-500 mt-1">Access your purchases, invoices, and receipts</p>
         </div>
 
         {/* Demo Fast Logins */}
-        <div className="mb-6 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
-          <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+        <div className="mb-6 p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-sm space-y-2">
+          <div className="text-xs uppercase font-bold text-slate-400 tracking-wider">
             Quick Auto-Fill Demo Credentials
           </div>
           <div className="flex gap-2">
             <button
               type="button"
               onClick={() => handleFill("admin@apexvault.com", "admin123")}
-              className="flex-1 py-1.5 px-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg font-semibold text-blue-600 transition-colors text-[11px] cursor-pointer"
+              className="flex-1 py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl font-semibold text-blue-600 transition-colors text-xs cursor-pointer"
             >
               Admin Demo
             </button>
             <button
               type="button"
               onClick={() => handleFill("user@apexvault.com", "user123")}
-              className="flex-1 py-1.5 px-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg font-semibold text-slate-700 transition-colors text-[11px] cursor-pointer"
+              className="flex-1 py-2 px-2.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl font-semibold text-slate-700 transition-colors text-xs cursor-pointer"
             >
               Customer Demo
             </button>
@@ -117,7 +117,7 @@ export default function LoginPage() {
           </div>
         )}
 
-        <form noValidate onSubmit={handleSubmit} className="space-y-4 text-xs">
+        <form noValidate onSubmit={handleSubmit} className="space-y-4 text-sm">
           <FormField label="Email Address" error={fieldErrors.email}>
             <div className="relative">
               <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />

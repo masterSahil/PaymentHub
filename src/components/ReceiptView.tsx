@@ -2,10 +2,9 @@
 
 import React from "react";
 import { formatINR } from "@/lib/utils";
-import {
-  computeClientRefundSummary,
-  getRefundStatusMeta,
-} from "@/lib/refund-status";
+import { computeClientRefundSummary } from "@/lib/refund-status";
+import { BrandLogoMark } from "@/components/BrandLogo";
+import { RefundStatusBadge } from "@/components/ui/StatusBadge";
 import {
   Check,
   Clock,
@@ -368,7 +367,7 @@ export default function ReceiptView({
       <div className="mb-4 flex items-center justify-between gap-4">
         <Link
           href={backHref}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-blue-600 transition-colors"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-blue-600 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{isAdminView ? "Back to Orders" : "Back to Store"}</span>
@@ -376,7 +375,7 @@ export default function ReceiptView({
       </div>
 
       {/* Main Receipt Card */}
-      <div className="relative overflow-hidden rounded-[26px] border border-blue-100/90 bg-gradient-to-b from-[#f8fbff] via-white to-[#f2f7ff] shadow-[0_20px_60px_-18px_rgba(30,64,175,0.14)] text-slate-800">
+      <div className="relative overflow-hidden rounded-2xl border border-blue-100/90 bg-gradient-to-b from-[#f8fbff] via-white to-[#f2f7ff] shadow-[0_20px_60px_-18px_rgba(30,64,175,0.14)] text-slate-800">
         {/* Decorative Top-Right & Bottom Waves matching design */}
         <svg
           aria-hidden="true"
@@ -462,7 +461,7 @@ export default function ReceiptView({
                 ? "Payment Pending"
                 : "Payment Failed / Incomplete"}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl mx-auto break-words [overflow-wrap:anywhere]">
+            <p className="text-sm text-slate-600 mt-1 max-w-2xl mx-auto break-words [overflow-wrap:anywhere]">
               {isPaid
                 ? "Your order has been placed and payment is confirmed."
                 : isRefunded
@@ -483,9 +482,7 @@ export default function ReceiptView({
               <div className="md:col-span-7 space-y-3 md:pr-5 md:border-r md:border-slate-200/80">
                 <div className="flex items-start gap-3.5">
                   <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white shrink-0 shadow-sm shadow-blue-500/20">
-                    <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6">
-                      <path d="M12 2L2 22h4.5l2.5-5.5h6l2.5 5.5H22L12 2zm0 6.5l2 4.5h-4l2-4.5z" />
-                    </svg>
+                    <BrandLogoMark className="w-6 h-6" />
                   </div>
                   <div className="space-y-1">
                     <h2 className="text-base font-extrabold tracking-tight text-slate-900">
@@ -519,13 +516,13 @@ export default function ReceiptView({
 
               {/* Right: Tax Invoice Metadata */}
               <div className="md:col-span-5 space-y-2.5">
-                <div className="inline-flex items-center px-2.5 py-1 rounded-md bg-blue-50 border border-blue-100 text-blue-700 text-[10px] font-extrabold uppercase tracking-wider">
+                <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-100 text-blue-700 text-xs font-bold uppercase tracking-wider">
                   Tax Invoice &amp; Payment Receipt
                 </div>
 
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
                   <dt className="text-slate-500 font-medium">Invoice No.</dt>
-                  <dd className="font-bold text-slate-900 font-mono text-[11px] sm:text-xs break-all">
+                  <dd className="font-bold text-slate-900 font-mono text-xs sm:text-sm break-all">
                     : {order.invoiceNumber}
                   </dd>
 
@@ -579,7 +576,7 @@ export default function ReceiptView({
               </div>
 
               <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-bold leading-snug">
+                <p className="text-sm font-bold leading-snug">
                   {isPaid
                     ? "Payment Confirmed"
                     : isRefunded
@@ -590,7 +587,7 @@ export default function ReceiptView({
                     ? "Payment Pending Confirmation"
                     : "Payment Failed / Incomplete"}
                 </p>
-                <p className="text-[11px] sm:text-xs opacity-85 mt-0.5 break-words">
+                <p className="text-xs opacity-85 mt-0.5 break-words">
                   {details?.paidAt
                     ? `Paid on ${formatReceiptDate(details.paidAt)} at ${formatReceiptTime(details.paidAt)} via ${methodLabel}`
                     : `Gateway: ${order.paymentGateway.toUpperCase()} • ${methodLabel}`}
@@ -599,7 +596,7 @@ export default function ReceiptView({
             </div>
 
             <span
-              className={`inline-flex items-center px-3.5 py-1.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider shrink-0 self-start sm:self-center shadow-xs ${
+              className={`inline-flex items-center px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider shrink-0 self-start sm:self-center shadow-xs ${
                 isPaid
                   ? "bg-emerald-600 text-white"
                   : isRefunded || isPartiallyRefunded
@@ -644,7 +641,6 @@ export default function ReceiptView({
               <table className="w-full text-[13px] text-left">
                 <thead className="bg-slate-50/90 border-b border-slate-200/80 text-slate-600 text-xs font-semibold">
                   <tr>
-                    <th className="py-3 px-4 w-10">#</th>
                     <th className="py-3 px-4">Description</th>
                     <th className="py-3 px-4 text-center">GST Rate</th>
                     <th className="py-3 px-4 text-center">Quantity</th>
@@ -660,9 +656,6 @@ export default function ReceiptView({
 
                     return (
                       <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="py-3.5 px-4 text-slate-500 font-medium">
-                          {idx + 1}
-                        </td>
                         <td className="py-3.5 px-4 font-semibold text-slate-900 min-w-[180px]">
                           {item.title}
                         </td>
@@ -761,27 +754,21 @@ export default function ReceiptView({
 
                 {order.refunds && order.refunds.length > 0 && (
                   <div className="divide-y divide-slate-100 border border-slate-200/70 rounded-xl overflow-hidden bg-white">
-                    {order.refunds.map((ref) => {
-                      const refMeta = getRefundStatusMeta(ref.status);
-                      return (
+                    {order.refunds.map((ref) => (
                         <div
                           key={ref.id}
-                          className="p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 text-xs"
+                          className="p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 text-sm"
                         >
                           <div className="space-y-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-bold text-slate-900 text-sm tabular-nums">
                                 {formatINR(Number(ref.amount))}
                               </span>
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${refMeta.badgeClass}`}
-                              >
-                                {refMeta.label}
-                              </span>
-                              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold uppercase">
+                              <RefundStatusBadge status={ref.status} />
+                              <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold uppercase">
                                 {ref.speedProcessed || ref.speedRequested}
                               </span>
-                              <span className="text-[11px] text-slate-400 capitalize">
+                              <span className="text-xs text-slate-400 capitalize">
                                 Requested by {ref.requestedBy}
                               </span>
                             </div>
@@ -791,13 +778,13 @@ export default function ReceiptView({
                             </p>
 
                             {ref.adminNote && (
-                              <p className="text-[11px] text-slate-500 italic break-words [overflow-wrap:anywhere] whitespace-pre-wrap">
+                              <p className="text-xs text-slate-500 italic break-words [overflow-wrap:anywhere] whitespace-pre-wrap">
                                 Admin note: {ref.adminNote}
                               </p>
                             )}
 
                             {(ref.razorpayRefundId || ref.rrn) && (
-                              <p className="text-[11px] font-mono text-slate-500 break-words [overflow-wrap:anywhere]">
+                              <p className="text-xs font-mono text-slate-500 break-words [overflow-wrap:anywhere]">
                                 {ref.razorpayRefundId
                                   ? `Refund ID: ${ref.razorpayRefundId}`
                                   : ""}
@@ -807,13 +794,12 @@ export default function ReceiptView({
                             )}
                           </div>
 
-                          <div className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                          <div className="text-xs text-slate-400 whitespace-nowrap shrink-0">
                             {formatReceiptDate(ref.processedAt || ref.createdAt)}{" "}
                             {formatReceiptTime(ref.processedAt || ref.createdAt)}
                           </div>
                         </div>
-                      );
-                    })}
+                    ))}
                   </div>
                 )}
               </div>
@@ -821,7 +807,7 @@ export default function ReceiptView({
           )}
 
           {/* 8. Official Invoice Footer */}
-          <div className="mt-6 pt-2 text-center space-y-1 text-[11px] text-slate-600">
+          <div className="mt-6 pt-2 text-center space-y-1 text-xs text-slate-600">
             <p className="inline-flex items-center justify-center gap-1.5">
               <Info className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <span>

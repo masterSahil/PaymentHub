@@ -34,7 +34,7 @@ export function OrderRefundBalanceSummary({
   customerName?: string;
 }) {
   return (
-    <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5 text-xs">
+    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5 text-sm">
       {customerName && (
         <div className="flex items-center justify-between pb-2 border-b border-slate-200/70">
           <span className="text-slate-500">Customer</span>
@@ -43,19 +43,19 @@ export function OrderRefundBalanceSummary({
       )}
       <div className="grid grid-cols-3 gap-2.5">
         <div>
-          <p className="text-[11px] text-slate-500">Order Total</p>
+          <p className="text-xs text-slate-500">Order Total</p>
           <p className="font-bold text-slate-900 mt-0.5">
             {formatINR(orderAmount)}
           </p>
         </div>
         <div>
-          <p className="text-[11px] text-slate-500">Refunded</p>
+          <p className="text-xs text-slate-500">Refunded</p>
           <p className="font-bold text-slate-700 mt-0.5">
             {formatINR(alreadyRefunded)}
           </p>
         </div>
         <div>
-          <p className="text-[11px] text-slate-500">Max Refundable</p>
+          <p className="text-xs text-slate-500">Max Refundable</p>
           <p className="font-bold text-blue-600 mt-0.5">
             {formatINR(remainingRefundable)}
           </p>
@@ -73,7 +73,7 @@ export function RefundSpeedSelector({
   onChange: (next: "normal" | "optimum") => void;
 }) {
   return (
-    <div className="grid grid-cols-2 gap-2.5 text-xs">
+    <div className="grid grid-cols-2 gap-2.5 text-sm">
       <button
         type="button"
         onClick={() => onChange("normal")}
@@ -84,10 +84,10 @@ export function RefundSpeedSelector({
         }`}
       >
         <div className="flex items-center gap-1.5 font-bold text-slate-900">
-          <Clock className="w-3.5 h-3.5 text-slate-500" />
+          <Clock className="w-4 h-4 text-slate-500" />
           <span>Standard</span>
         </div>
-        <p className="text-[11px] text-slate-500 mt-0.5">5-7 business days</p>
+        <p className="text-xs text-slate-500 mt-0.5">5-7 business days</p>
       </button>
 
       <button
@@ -100,10 +100,10 @@ export function RefundSpeedSelector({
         }`}
       >
         <div className="flex items-center gap-1.5 font-bold text-slate-900">
-          <Zap className="w-3.5 h-3.5 text-amber-500" />
+          <Zap className="w-4 h-4 text-amber-500" />
           <span>Instant</span>
         </div>
-        <p className="text-[11px] text-slate-500 mt-0.5">Same-day if eligible</p>
+        <p className="text-xs text-slate-500 mt-0.5">Same-day if eligible</p>
       </button>
     </div>
   );

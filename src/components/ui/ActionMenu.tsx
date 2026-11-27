@@ -124,7 +124,7 @@ export default function ActionMenu({
               right: coords.right,
               transform: coords.openUpward ? "translateY(-100%)" : undefined,
             }}
-            className="z-50 w-44 rounded-xl bg-white border border-slate-200 shadow-lg shadow-slate-900/10 py-1.5 text-xs"
+            className="z-50 w-48 rounded-xl bg-white border border-slate-200 shadow-lg shadow-slate-900/10 py-1.5 text-sm"
           >
             {visibleItems.map((item) => {
               const colorClass = VARIANT_CLASSES[item.variant || "default"];

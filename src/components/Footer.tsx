@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
+import { BrandLogoMark } from "@/components/BrandLogo";
 
 export default function Footer() {
   const pathname = usePathname();
@@ -14,22 +15,20 @@ export default function Footer() {
   }
 
   return (
-    <footer className="bg-[#0b172a] text-slate-300 text-xs mt-auto">
+    <footer className="bg-[#0b172a] text-slate-300 text-sm mt-auto">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-10">
           {/* Brand Info */}
           <div className="space-y-4">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white">
-                <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-                  <path d="M12 2L2 22h4.5l2.5-5.5h6l2.5 5.5H22L12 2zm0 6.5l2 4.5h-4l2-4.5z" />
-                </svg>
+                <BrandLogoMark className="w-5 h-5" />
               </div>
               <span className="text-xl font-bold tracking-tight text-white">
                 ApexVault
               </span>
             </div>
-            <p className="text-slate-400 text-xs leading-relaxed max-w-sm">
+            <p className="text-slate-400 text-sm leading-relaxed max-w-sm">
               Your trusted technology store with secure online checkout.
             </p>
             {/* Social icons */}
@@ -96,30 +95,30 @@ export default function Footer() {
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
               Secure Online Checkout
             </h4>
-            <div className="bg-slate-900/80 rounded-xl p-3 border border-slate-800 space-y-3">
+            <div className="bg-slate-900/80 rounded-xl p-3.5 border border-slate-800 space-y-3">
               <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded bg-blue-600 flex items-center justify-center text-white font-bold text-xs">
+                <div className="w-6 h-6 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold text-xs">
                   P
                 </div>
                 <span className="font-bold text-white text-sm">PaymentHub</span>
               </div>
               {/* Payment badges */}
               <div className="flex items-center gap-2 pt-1">
-                <span className="px-2 py-0.5 rounded bg-white text-blue-900 font-extrabold text-[10px]">
+                <span className="px-2 py-0.5 rounded-lg bg-white text-blue-900 font-extrabold text-xs">
                   VISA
                 </span>
-                <span className="px-2 py-0.5 rounded bg-white text-orange-600 font-bold text-[10px]">
+                <span className="px-2 py-0.5 rounded-lg bg-white text-orange-600 font-bold text-xs">
                   mastercard
                 </span>
-                <span className="px-2 py-0.5 rounded bg-black text-white font-semibold text-[10px]">
+                <span className="px-2 py-0.5 rounded-lg bg-black text-white font-semibold text-xs">
                    Pay
                 </span>
-                <span className="px-2 py-0.5 rounded bg-white text-slate-700 font-semibold text-[10px]">
+                <span className="px-2 py-0.5 rounded-lg bg-white text-slate-700 font-semibold text-xs">
                   G Pay
                 </span>
               </div>
             </div>
-            <div className="flex items-center gap-3 text-slate-400 text-[11px] mt-4">
+            <div className="flex items-center gap-3 text-slate-400 text-xs mt-4">
               <Link href="/#privacy" className="hover:text-slate-200">
                 Privacy Policy
               </Link>
@@ -131,7 +130,7 @@ export default function Footer() {
           </div>
         </div>
 
-        <div className="border-t border-slate-800/80 mt-10 pt-6 text-center text-slate-400 text-[11px]">
+        <div className="border-t border-slate-800/80 mt-10 pt-6 text-center text-slate-400 text-xs">
           © {new Date().getFullYear()} ApexVault Inc. All rights reserved. Powered by PaymentHub.
         </div>
       </div>

@@ -29,7 +29,7 @@ export default function HomePage() {
   return (
     <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-10">
       {/* 1. Hero Section */}
-      <section className="relative rounded-3xl bg-gradient-to-br from-white via-slate-50/60 to-blue-50/70 border border-slate-200/80 p-7 sm:p-10 lg:p-14 overflow-hidden shadow-xs">
+      <section className="relative rounded-2xl bg-gradient-to-br from-white via-slate-50/60 to-blue-50/70 border border-slate-200/80 p-7 sm:p-10 lg:p-14 overflow-hidden shadow-xs">
         {/* Subtle soft background accent */}
         <div className="absolute -top-24 -right-24 w-96 h-96 bg-blue-100/60 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 left-1/3 w-72 h-72 bg-indigo-100/40 rounded-full blur-3xl pointer-events-none" />
@@ -79,10 +79,10 @@ export default function HomePage() {
                   <CheckCircle2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="text-xs font-bold text-slate-900">
+                  <div className="text-sm font-bold text-slate-900">
                     Instant INR Checkout
                   </div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="text-xs text-slate-500">
                     Cards, UPI, NetBanking &amp; Wallets
                   </div>
                 </div>
@@ -100,8 +100,8 @@ export default function HomePage() {
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div className="text-left">
-              <div className="font-bold text-xs text-slate-900">Secure Payments</div>
-              <div className="text-[11px] text-slate-500">with PaymentHub</div>
+              <div className="font-bold text-sm text-slate-900">Secure Payments</div>
+              <div className="text-xs text-slate-500">with PaymentHub</div>
             </div>
           </div>
 
@@ -110,8 +110,8 @@ export default function HomePage() {
               <Percent className="w-5 h-5" />
             </div>
             <div className="text-left">
-              <div className="font-bold text-xs text-slate-900">GST Included</div>
-              <div className="text-[11px] text-slate-500">(18% India standard)</div>
+              <div className="font-bold text-sm text-slate-900">GST Included</div>
+              <div className="text-xs text-slate-500">(18% India standard)</div>
             </div>
           </div>
 
@@ -120,8 +120,8 @@ export default function HomePage() {
               <CreditCard className="w-5 h-5" />
             </div>
             <div className="text-left">
-              <div className="font-bold text-xs text-slate-900">Multiple Payment</div>
-              <div className="text-[11px] text-slate-500">Methods supported</div>
+              <div className="font-bold text-sm text-slate-900">Multiple Payment</div>
+              <div className="text-xs text-slate-500">Methods supported</div>
             </div>
           </div>
 
@@ -130,8 +130,8 @@ export default function HomePage() {
               <CheckCircle2 className="w-5 h-5" />
             </div>
             <div className="text-left">
-              <div className="font-bold text-xs text-slate-900">Trusted in India</div>
-              <div className="text-[11px] text-slate-500">Fast pan-India fulfillment</div>
+              <div className="font-bold text-sm text-slate-900">Trusted in India</div>
+              <div className="text-xs text-slate-500">Fast pan-India fulfillment</div>
             </div>
           </div>
         </div>
@@ -141,17 +141,17 @@ export default function HomePage() {
       <section id="products" className="space-y-6 pt-2">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Our Products</h2>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">Our Products</h2>
+            <p className="text-sm text-slate-500 mt-0.5">
               Premium technology for developers and creators
             </p>
           </div>
           <Link
             href="/products"
-            className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1"
+            className="text-sm font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1"
           >
             <span>View All Products</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
 

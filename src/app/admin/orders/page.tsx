@@ -1,27 +1,32 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Search, RotateCcw, RefreshCw, FileText, X } from "lucide-react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { RotateCcw, RefreshCw, FileText } from "lucide-react";
 import { TableSkeleton } from "@/components/Skeletons";
+import AdminDataTable, { type AdminColumnMeta } from "@/components/ui/AdminDataTable";
+import SearchInput from "@/components/ui/SearchInput";
 import ActionMenu from "@/components/ui/ActionMenu";
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
+import { OrderStatusBadge } from "@/components/ui/StatusBadge";
+import ExportCsvButton from "@/components/ui/ExportCsvButton";
 import {
   OrderRefundBalanceSummary,
   RefundSpeedSelector,
   validateRefundAmount,
 } from "@/components/RefundFormControls";
+import { useAdminTableState } from "@/hooks/useAdminTableState";
+import { downloadCsvFile } from "@/lib/csv";
 import {
   computeClientRefundSummary,
   getOrderStatusMeta,
   type ClientRefundLike,
 } from "@/lib/refund-status";
-import { formatINR, getErrorMessage } from "@/lib/utils";
+import { formatINR, formatShortDate, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
-
-const PAGE_LIMIT = 10;
 
 interface AdminOrderRow {
   id: string;
@@ -30,45 +35,75 @@ interface AdminOrderRow {
   refundedAmount?: number | null;
   status: string;
   razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
   createdAt: string;
-  user?: { name?: string };
+  user?: { name?: string; email?: string };
   product?: { title?: string };
   refunds?: ClientRefundLike[];
 }
 
 type RefundDrawerOrder = AdminOrderRow & { _remaining: number };
 
+const VALID_ORDER_SORTS = new Set([
+  "invoiceNumber",
+  "customer",
+  "product",
+  "amount",
+  "status",
+  "createdAt",
+]);
+
 async function fetchAdminOrdersData(
   page: number,
+  limit: number,
   search: string,
-  signal?: AbortSignal
+  sortBy: string,
+  sortOrder: "asc" | "desc",
+  all = false
 ) {
   const params = new URLSearchParams({
-    page: String(page),
-    limit: String(PAGE_LIMIT),
+    sortBy,
+    sortOrder,
   });
+  if (all) {
+    params.set("all", "true");
+  } else {
+    params.set("page", String(page));
+    params.set("limit", String(limit));
+  }
   if (search) {
     params.set("search", search);
   }
   const res = await fetch(`/api/admin/orders?${params.toString()}`, {
-    signal,
     cache: "no-store",
   });
-  return res.json();
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || "Failed to load orders.");
+  }
+  return data;
 }
 
-export default function AdminOrdersPage() {
+function AdminOrdersContent() {
+  const {
+    page,
+    limit,
+    search,
+    setSearch,
+    debouncedSearch,
+    sorting,
+    sortBy,
+    sortOrder,
+    pagination,
+    applyPagination,
+    loading,
+    setLoading,
+    onSortingChange,
+    onPageChange,
+    onLimitChange,
+  } = useAdminTableState({ validSortKeys: VALID_ORDER_SORTS });
+
   const [orders, setOrders] = useState<AdminOrderRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: PAGE_LIMIT,
-    totalCount: 0,
-    totalPages: 1,
-  });
 
   // Direct Refund Drawer state
   const [refundOrder, setRefundOrder] = useState<RefundDrawerOrder | null>(null);
@@ -82,51 +117,59 @@ export default function AdminOrdersPage() {
     reason?: string;
   }>({});
   const [refundError, setRefundError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-
-  // Debounce search and reset to page 1
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setPage(1);
-      setDebouncedSearch(search.trim());
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [search]);
+  const [toast, setToast] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
 
   const fetchOrders = useCallback(async () => {
     try {
-      const data = await fetchAdminOrdersData(page, debouncedSearch);
+      const data = await fetchAdminOrdersData(
+        page,
+        limit,
+        debouncedSearch,
+        sortBy,
+        sortOrder
+      );
       if (Array.isArray(data.orders)) setOrders(data.orders);
-      if (data.pagination) setPagination(data.pagination);
-    } catch (err) {
-      console.error("[Admin Orders Fetch Error]", err);
+      if (data.pagination) applyPagination(data.pagination);
+    } catch (err: unknown) {
+      setToast({
+        type: "error",
+        message: getErrorMessage(err, "Failed to load orders."),
+      });
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch]);
+  }, [page, limit, debouncedSearch, sortBy, sortOrder, applyPagination, setLoading]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetchAdminOrdersData(page, debouncedSearch, controller.signal)
+    let cancelled = false;
+    fetchAdminOrdersData(page, limit, debouncedSearch, sortBy, sortOrder)
       .then((data) => {
+        if (cancelled) return;
         if (Array.isArray(data.orders)) setOrders(data.orders);
-        if (data.pagination) setPagination(data.pagination);
+        if (data.pagination) applyPagination(data.pagination);
       })
       .catch((err: unknown) => {
-        const isAbort = err instanceof Error && err.name === "AbortError";
-        if (!isAbort) {
-          console.error("[Admin Orders Fetch Error]", err);
+        if (!cancelled) {
+          setToast({
+            type: "error",
+            message: getErrorMessage(err, "Failed to load orders."),
+          });
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           setLoading(false);
         }
       });
-    return () => controller.abort();
-  }, [page, debouncedSearch]);
+    return () => {
+      cancelled = true;
+    };
+  }, [page, limit, debouncedSearch, sortBy, sortOrder, applyPagination, setLoading]);
 
-  const openDirectRefundDrawer = (order: AdminOrderRow) => {
+  const openDirectRefundDrawer = useCallback((order: AdminOrderRow) => {
     const summary = computeClientRefundSummary(
       Number(order.amount),
       order.refundedAmount ?? 0,
@@ -139,7 +182,7 @@ export default function AdminOrdersPage() {
     setRefundNote("");
     setRefundFieldErrors({});
     setRefundError(null);
-  };
+  }, []);
 
   const handleDirectRefundSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -181,7 +224,10 @@ export default function AdminOrdersPage() {
         return;
       }
 
-      setToast(data.message || "Refund initiated via Razorpay.");
+      setToast({
+        type: "success",
+        message: data.message || "Refund initiated via Razorpay.",
+      });
       setRefundOrder(null);
       await fetchOrders();
     } catch (err: unknown) {
@@ -191,242 +237,283 @@ export default function AdminOrdersPage() {
     }
   };
 
-  const handleSyncOrderStatus = async (orderId: string) => {
-    try {
-      const res = await fetch("/api/admin/reconcile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setToast(data.error || "Failed to sync order with Razorpay.");
-        return;
+  const handleSyncOrderStatus = useCallback(
+    async (orderId: string) => {
+      try {
+        const res = await fetch("/api/admin/reconcile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderId }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setToast({
+            type: "error",
+            message: data.error || "Failed to sync order with Razorpay.",
+          });
+          return;
+        }
+        setToast({
+          type: "success",
+          message: data.message || "Order synced with Razorpay.",
+        });
+        await fetchOrders();
+      } catch (err: unknown) {
+        setToast({
+          type: "error",
+          message: getErrorMessage(err, "Network error syncing order."),
+        });
       }
-      setToast(data.message || "Order synced with Razorpay.");
-      await fetchOrders();
-    } catch (err: unknown) {
-      setToast(getErrorMessage(err, "Network error syncing order."));
-    }
-  };
-
-  const startItem =
-    pagination.totalCount === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1;
-  const endItem = Math.min(
-    pagination.page * pagination.limit,
-    pagination.totalCount
+    },
+    [fetchOrders]
   );
 
+  const columns = useMemo<ColumnDef<AdminOrderRow, unknown>[]>(
+    () => [
+      {
+        accessorKey: "invoiceNumber",
+        id: "invoiceNumber",
+        header: "Order Reference",
+        cell: ({ row }) => (
+          <span className="font-semibold text-slate-800">
+            {row.original.invoiceNumber}
+          </span>
+        ),
+      },
+      {
+        accessorFn: (row) => row.user?.name || "Customer",
+        id: "customer",
+        header: "Customer",
+        cell: ({ row }) => (
+          <span className="text-slate-600">
+            {row.original.user?.name || "Customer"}
+          </span>
+        ),
+      },
+      {
+        accessorFn: (row) => row.product?.title || "Product Purchase",
+        id: "product",
+        header: "Product",
+        cell: ({ row }) => (
+          <span className="text-slate-700 font-medium block max-w-xs truncate">
+            {row.original.product?.title || "Product Purchase"}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "amount",
+        id: "amount",
+        header: "Amount",
+        cell: ({ row }) => {
+          const order = row.original;
+          const refundSummary = computeClientRefundSummary(
+            Number(order.amount),
+            order.refundedAmount ?? 0,
+            order.refunds || []
+          );
+          return (
+            <div className="font-bold text-slate-900 tabular-nums">
+              <div>{formatINR(Number(order.amount))}</div>
+              {refundSummary.processedAmount > 0 && (
+                <div className="text-xs font-semibold text-indigo-600 mt-0.5">
+                  {formatINR(refundSummary.processedAmount)} refunded
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "status",
+        id: "status",
+        header: "Status",
+        cell: ({ row }) => {
+          const order = row.original;
+          const refundSummary = computeClientRefundSummary(
+            Number(order.amount),
+            order.refundedAmount ?? 0,
+            order.refunds || []
+          );
+          return (
+            <div className="flex flex-col items-start gap-1">
+              <OrderStatusBadge status={order.status} />
+              {refundSummary.hasOpenRefund && (
+                <Link
+                  href="/admin/refunds"
+                  className="text-xs font-semibold text-amber-700 hover:underline"
+                >
+                  Appeal Open →
+                </Link>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        accessorKey: "createdAt",
+        id: "createdAt",
+        header: "Date",
+        cell: ({ row }) => (
+          <span className="text-slate-500 whitespace-nowrap">
+            {formatShortDate(row.original.createdAt, "en-US")}
+          </span>
+        ),
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        meta: { align: "right" } satisfies AdminColumnMeta,
+        cell: ({ row }) => {
+          const order = row.original;
+          const statusLower = String(order.status || "").toLowerCase();
+          const refundSummary = computeClientRefundSummary(
+            Number(order.amount),
+            order.refundedAmount ?? 0,
+            order.refunds || []
+          );
+          const canDirectRefund =
+            (statusLower === "paid" ||
+              statusLower === "succeeded" ||
+              statusLower === "partially_refunded") &&
+            !refundSummary.hasOpenRefund &&
+            refundSummary.remainingRefundable >= 1;
+
+          return (
+            <ActionMenu
+              ariaLabel={`Actions for ${order.invoiceNumber}`}
+              items={[
+                {
+                  label: "View Receipt",
+                  href: `/orders/${order.id}/receipt`,
+                  icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
+                },
+                {
+                  label: "Issue Refund",
+                  onClick: () => openDirectRefundDrawer(order),
+                  icon: <RotateCcw className="w-3.5 h-3.5" />,
+                  variant: "primary",
+                  hidden: !canDirectRefund,
+                },
+                {
+                  label: "Sync with Razorpay",
+                  onClick: () => handleSyncOrderStatus(order.id),
+                  icon: <RefreshCw className="w-3.5 h-3.5" />,
+                  variant: "primary",
+                  hidden: statusLower !== "pending" || !order.razorpayOrderId,
+                },
+              ]}
+            />
+          );
+        },
+      },
+    ],
+    [openDirectRefundDrawer, handleSyncOrderStatus]
+  );
+
+  const handleExportCsv = useCallback(async () => {
+    const data = await fetchAdminOrdersData(
+      page,
+      limit,
+      debouncedSearch,
+      sortBy,
+      sortOrder,
+      true
+    );
+    const rows: AdminOrderRow[] = Array.isArray(data.orders) ? data.orders : [];
+    downloadCsvFile("orders", rows, [
+      { header: "Order Reference", accessor: (row) => row.invoiceNumber },
+      { header: "Customer Name", accessor: (row) => row.user?.name || "Customer" },
+      { header: "Customer Email", accessor: (row) => row.user?.email || "" },
+      {
+        header: "Product",
+        accessor: (row) => row.product?.title || "Product Purchase",
+      },
+      { header: "Amount (INR)", accessor: (row) => Number(row.amount).toFixed(2) },
+      {
+        header: "Refunded Amount (INR)",
+        accessor: (row) =>
+          computeClientRefundSummary(
+            Number(row.amount),
+            row.refundedAmount ?? 0,
+            row.refunds || []
+          ).processedAmount.toFixed(2),
+      },
+      {
+        header: "Status",
+        accessor: (row) => getOrderStatusMeta(row.status).label,
+      },
+      { header: "Razorpay Order ID", accessor: (row) => row.razorpayOrderId || "" },
+      {
+        header: "Razorpay Payment ID",
+        accessor: (row) => row.razorpayPaymentId || "",
+      },
+      {
+        header: "Date",
+        accessor: (row) => formatShortDate(row.createdAt, "en-US"),
+      },
+    ]);
+  }, [page, limit, debouncedSearch, sortBy, sortOrder]);
+
   return (
-    <div className="space-y-6 max-w-7xl">
+    <div className="space-y-6 w-full">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
             Orders &amp; Receipts
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-sm text-slate-500 mt-1">
             View and inspect customer orders and transaction receipts
           </p>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search invoice, customer, payment ID..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 shadow-2xs"
-          />
-        </div>
+        <ExportCsvButton
+          onExport={handleExportCsv}
+          disabled={loading || pagination.totalCount === 0}
+          onError={(msg) => setToast({ type: "error", message: msg })}
+        />
       </div>
 
       {toast && (
-        <div className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center justify-between">
-          <span>{toast}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <FormAlert
+          type={toast.type}
+          message={toast.message}
+          onDismiss={() => setToast(null)}
+        />
       )}
 
       {/* Orders Table Card */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-4">
-        {loading ? (
-          <TableSkeleton rows={10} cols={8} />
-        ) : orders.length === 0 ? (
-          <div className="py-12 text-center text-xs text-slate-400">
-            No orders found.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="border-b border-slate-100 text-slate-400 font-medium">
-                <tr>
-                  <th className="py-2.5 px-3">#</th>
-                  <th className="py-2.5 px-3">Order Reference</th>
-                  <th className="py-2.5 px-3">Customer</th>
-                  <th className="py-2.5 px-3">Product</th>
-                  <th className="py-2.5 px-3">Amount</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3">Date</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {orders.map((order, idx) => {
-                  const statusLower = String(order.status || "").toLowerCase();
-                  const statusMeta = getOrderStatusMeta(order.status);
-                  const refundSummary = computeClientRefundSummary(
-                    Number(order.amount),
-                    order.refundedAmount ?? 0,
-                    order.refunds || []
-                  );
-                  const canDirectRefund =
-                    (statusLower === "paid" ||
-                      statusLower === "succeeded" ||
-                      statusLower === "partially_refunded") &&
-                    !refundSummary.hasOpenRefund &&
-                    refundSummary.remainingRefundable >= 1;
-                  const rowIndex = (pagination.page - 1) * pagination.limit + idx + 1;
-
-                  return (
-                    <tr key={order.id} className="hover:bg-slate-50/70">
-                      <td className="py-3.5 px-3 text-slate-400">{rowIndex}</td>
-                      <td className="py-3.5 px-3 font-semibold text-slate-800">
-                        {order.invoiceNumber}
-                      </td>
-                      <td className="py-3.5 px-3 text-slate-600">
-                        {order.user?.name || "Customer"}
-                      </td>
-                      <td className="py-3.5 px-3 text-slate-700 font-medium max-w-xs truncate">
-                        {order.product?.title || "Product Purchase"}
-                      </td>
-                      <td className="py-3.5 px-3 font-bold text-slate-900">
-                        <div>{formatINR(Number(order.amount))}</div>
-                        {refundSummary.processedAmount > 0 && (
-                          <div className="text-[10px] font-semibold text-indigo-600">
-                            {formatINR(refundSummary.processedAmount)} refunded
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-3">
-                        <div className="flex flex-col items-start gap-1">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${statusMeta.badgeClass}`}
-                          >
-                            {statusMeta.label}
-                          </span>
-                          {refundSummary.hasOpenRefund && (
-                            <Link
-                              href="/admin/refunds"
-                              className="text-[10px] font-semibold text-amber-700 hover:underline"
-                            >
-                              Appeal Open →
-                            </Link>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-3 text-slate-500">
-                        {new Date(order.createdAt).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })}
-                      </td>
-                      <td className="py-3.5 px-3 text-right">
-                        <ActionMenu
-                          ariaLabel={`Actions for ${order.invoiceNumber}`}
-                          items={[
-                            {
-                              label: "View Receipt",
-                              href: `/orders/${order.id}/receipt`,
-                              icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
-                            },
-                            {
-                              label: "Issue Refund",
-                              onClick: () => openDirectRefundDrawer(order),
-                              icon: <RotateCcw className="w-3.5 h-3.5" />,
-                              variant: "primary",
-                              hidden: !canDirectRefund,
-                            },
-                            {
-                              label: "Sync with Razorpay",
-                              onClick: () => handleSyncOrderStatus(order.id),
-                              icon: <RefreshCw className="w-3.5 h-3.5" />,
-                              variant: "primary",
-                              hidden:
-                                statusLower !== "pending" || !order.razorpayOrderId,
-                            },
-                          ]}
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Backend Pagination Controls */}
-        <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-          <div>
-            Showing {startItem}-{endItem} of {pagination.totalCount} orders
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={pagination.page <= 1 || loading}
-              onClick={() => {
-                setLoading(true);
-                setPage((p) => Math.max(1, p - 1));
-              }}
-              className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-            >
-              Prev
-            </button>
-            {Array.from({ length: pagination.totalPages }, (_, i) => i + 1).map(
-              (pageNum) => (
-                <button
-                  key={pageNum}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    if (pageNum !== page) {
-                      setLoading(true);
-                      setPage(pageNum);
-                    }
-                  }}
-                  className={`px-2.5 py-1 rounded font-bold cursor-pointer ${
-                    pageNum === pagination.page
-                      ? "bg-blue-600 text-white"
-                      : "border border-slate-200 hover:bg-slate-50 text-slate-600"
-                  }`}
-                >
-                  {pageNum}
-                </button>
-              )
-            )}
-            <button
-              type="button"
-              disabled={pagination.page >= pagination.totalPages || loading}
-              onClick={() => {
-                setLoading(true);
-                setPage((p) => Math.min(pagination.totalPages, p + 1));
-              }}
-              className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-slate-600 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      </div>
+      <AdminDataTable
+        data={orders}
+        columns={columns}
+        getRowId={(row) => row.id}
+        loading={loading}
+        skeletonRows={10}
+        skeletonCols={7}
+        manualSorting
+        sorting={sorting}
+        onSortingChange={onSortingChange}
+        toolbar={
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Search invoice, customer, payment ID..."
+            className="w-full sm:w-80"
+          />
+        }
+        emptyTitle="No orders found"
+        emptyDescription="No orders matched your current search query."
+        pagination={{
+          page: pagination.page,
+          limit: pagination.limit,
+          totalCount: pagination.totalCount,
+          totalPages: pagination.totalPages,
+          itemLabel: "orders",
+          onPageChange,
+          onLimitChange,
+        }}
+      />
 
       {/* Direct Refund Slide-Over Drawer */}
       <SlideOverDrawer
@@ -441,7 +528,7 @@ export default function AdminOrdersPage() {
           <form
             noValidate
             onSubmit={handleDirectRefundSubmit}
-            className="p-6 space-y-5 text-xs"
+            className="p-6 space-y-5 text-sm"
           >
             <OrderRefundBalanceSummary
               orderAmount={Number(refundOrder.amount)}
@@ -533,5 +620,19 @@ export default function AdminOrdersPage() {
         )}
       </SlideOverDrawer>
     </div>
+  );
+}
+
+export default function AdminOrdersPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-5">
+          <TableSkeleton rows={10} cols={7} />
+        </div>
+      }
+    >
+      <AdminOrdersContent />
+    </Suspense>
   );
 }

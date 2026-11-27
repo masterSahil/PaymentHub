@@ -72,15 +72,15 @@ export default function RegisterPage() {
 
   return (
     <div className="min-h-[calc(100vh-12rem)] flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-8 shadow-xs">
+      <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-8 shadow-xs">
         <div className="text-center mb-6">
           <div className="h-10 w-10 rounded-xl bg-blue-600 mx-auto flex items-center justify-center text-white mb-3 shadow-xs">
             <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
               <path d="M12 2L2 22h4.5l2.5-5.5h6l2.5 5.5H22L12 2zm0 6.5l2 4.5h-4l2-4.5z" />
             </svg>
           </div>
-          <h1 className="text-xl font-bold text-slate-900">Create ApexVault Account</h1>
-          <p className="text-xs text-slate-500 mt-1">Ready for lightning-fast purchases</p>
+          <h1 className="text-2xl font-bold text-slate-900">Create ApexVault Account</h1>
+          <p className="text-sm text-slate-500 mt-1">Ready for lightning-fast purchases</p>
         </div>
 
         {error && (
@@ -89,7 +89,7 @@ export default function RegisterPage() {
           </div>
         )}
 
-        <form noValidate onSubmit={handleSubmit} className="space-y-4 text-xs">
+        <form noValidate onSubmit={handleSubmit} className="space-y-4 text-sm">
           <FormField label="Full Name" error={fieldErrors.name}>
             <div className="relative">
               <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -153,7 +153,7 @@ export default function RegisterPage() {
           </button>
         </form>
 
-        <div className="text-center mt-6 text-xs text-slate-500">
+        <div className="text-center mt-6 text-sm text-slate-500">
           Already have an account?{" "}
           <Link href="/login" className="font-semibold text-blue-600 hover:underline">
             Sign in

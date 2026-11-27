@@ -98,7 +98,7 @@ function RefundRequestForm({
   };
 
   return (
-    <form noValidate onSubmit={handleSubmit} className="p-6 space-y-5 text-xs">
+    <form noValidate onSubmit={handleSubmit} className="p-6 space-y-5 text-sm">
       <OrderRefundBalanceSummary
         orderAmount={orderAmount}
         alreadyRefunded={alreadyRefunded}
@@ -121,7 +121,7 @@ function RefundRequestForm({
             }`}
           >
             <p className="font-bold text-slate-900">Full Remaining</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500 mt-0.5">
               {formatINR(remainingRefundable)}
             </p>
           </button>
@@ -136,7 +136,7 @@ function RefundRequestForm({
             }`}
           >
             <p className="font-bold text-slate-900">Partial Amount</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500 mt-0.5">
               Choose custom ₹ amount
             </p>
           </button>
@@ -183,7 +183,7 @@ function RefundRequestForm({
                 setReason(preset);
                 setFieldErrors((prev) => ({ ...prev, reason: undefined }));
               }}
-              className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-[11px] text-slate-700 font-medium cursor-pointer transition-colors"
+              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs text-slate-700 font-medium cursor-pointer transition-colors"
             >
               {preset}
             </button>

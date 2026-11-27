@@ -62,11 +62,11 @@ export default function SlideOverDrawer({
               </div>
             )}
             <div className="min-w-0">
-              <h2 className="text-base font-extrabold text-slate-900 truncate">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
                 {title}
               </h2>
               {subtitle && (
-                <p className="text-[11px] text-slate-500 font-mono truncate mt-0.5">
+                <p className="text-xs text-slate-500 font-mono truncate mt-0.5">
                   {subtitle}
                 </p>
               )}

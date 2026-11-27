@@ -34,6 +34,7 @@ export default function ProfilePage() {
           setEmail(data.user.email);
         }
       })
+      .catch((err) => console.error("[Profile Auth Fetch Error]", err))
       .finally(() => setLoading(false));
   }, []);
 
@@ -122,15 +123,15 @@ export default function ProfilePage() {
 
   return (
     <div className="max-w-xl mx-auto px-4 py-12">
-      <div className="rounded-3xl bg-white border border-slate-200 p-8 shadow-xs">
+      <div className="rounded-2xl bg-white border border-slate-200 p-8 shadow-xs">
         <div className="flex items-center justify-between gap-3 mb-6 pb-6 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-lg">
               {name ? name.charAt(0).toUpperCase() : "U"}
             </div>
             <div>
-              <h1 className="text-xl font-bold text-slate-900">Account Settings</h1>
-              <p className="text-xs text-slate-500">Update your username and security password</p>
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Account Settings</h1>
+              <p className="text-sm text-slate-500">Update your username and security password</p>
             </div>
           </div>
 
@@ -138,12 +139,12 @@ export default function ProfilePage() {
             type="button"
             onClick={handleLogout}
             disabled={loggingOut}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
           >
             {loggingOut ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-4 h-4" />
             )}
             <span>{loggingOut ? "Logging out..." : "Log out"}</span>
           </button>
@@ -155,13 +156,13 @@ export default function ProfilePage() {
           </div>
         )}
 
-        <form noValidate onSubmit={handleUpdate} className="space-y-4 text-xs">
+        <form noValidate onSubmit={handleUpdate} className="space-y-4 text-sm">
           <FormField label="Email Address (Account Identifier)">
             <input
               type="text"
               disabled
               value={email}
-              className="w-full px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-500 cursor-not-allowed"
+              className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-500 cursor-not-allowed"
             />
           </FormField>
 
@@ -184,8 +185,8 @@ export default function ProfilePage() {
 
           {/* Password Change Section */}
           <div className="pt-4 border-t border-slate-100 space-y-3">
-            <h3 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-              <Key className="w-3.5 h-3.5 text-blue-600" />
+            <h3 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+              <Key className="w-4 h-4 text-blue-600" />
               Change Password (Optional)
             </h3>
 
@@ -235,7 +236,7 @@ export default function ProfilePage() {
           <button
             type="submit"
             disabled={updating}
-            className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold transition-all shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             {updating ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Changes"}
           </button>

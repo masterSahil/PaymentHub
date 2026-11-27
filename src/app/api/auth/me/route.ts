@@ -17,11 +17,12 @@ export async function GET() {
         name: true,
         email: true,
         role: true,
+        isActive: true,
         createdAt: true,
       },
     });
 
-    if (!user) {
+    if (!user || !user.isActive) {
       return NextResponse.json({ user: null });
     }
 
