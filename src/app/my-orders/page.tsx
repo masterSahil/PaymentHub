@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { formatINR } from "@/lib/utils";
 import { TableSkeleton } from "@/components/Skeletons";
+import { useAuth } from "@/context/AuthContext";
+import { useToast } from "@/context/ToastContext";
 import ActionMenu from "@/components/ui/ActionMenu";
 import { FormAlert } from "@/components/ui/FormField";
 import { OrderStatusBadge } from "@/components/ui/StatusBadge";
@@ -52,12 +54,18 @@ async function fetchMyOrdersData(page: number, signal?: AbortSignal) {
   });
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error || "Failed to load receipts.");
+    const err = new Error(data.error || "Failed to load receipts.") as Error & {
+      status?: number;
+    };
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
 
 export default function MyReceiptsPage() {
+  const { refreshAuth } = useAuth();
+  const appToast = useToast();
   const [orders, setOrders] = useState<ReceiptOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
@@ -82,12 +90,16 @@ export default function MyReceiptsPage() {
       const data = await fetchMyOrdersData(page);
       if (Array.isArray(data.orders)) setOrders(data.orders);
       if (data.pagination) setPagination(data.pagination);
-    } catch (err) {
+    } catch (err: unknown) {
+      if ((err as { status?: number })?.status === 401) {
+        await refreshAuth();
+        return;
+      }
       console.error("[My Orders Fetch Error]", err);
     } finally {
       setLoading(false);
     }
-  }, [page]);
+  }, [page, refreshAuth]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -99,6 +111,10 @@ export default function MyReceiptsPage() {
       .catch((err: unknown) => {
         const isAbort = err instanceof Error && err.name === "AbortError";
         if (!isAbort) {
+          if ((err as { status?: number })?.status === 401) {
+            void refreshAuth();
+            return;
+          }
           console.error("[My Orders Fetch Error]", err);
         }
       })
@@ -108,7 +124,7 @@ export default function MyReceiptsPage() {
         }
       });
     return () => controller.abort();
-  }, [page]);
+  }, [page, refreshAuth]);
 
   const handlePageChange = (nextPage: number) => {
     const clamped = Math.max(1, Math.min(pagination.totalPages, nextPage));
@@ -340,9 +356,9 @@ export default function MyReceiptsPage() {
           alreadyRefunded={refundTarget.alreadyRefunded}
           remainingRefundable={refundTarget.remainingRefundable}
           onSubmitted={async () => {
-            setToast(
-              `Refund appeal submitted for ${refundTarget.invoiceNumber}. Admin will review it shortly.`
-            );
+            const msg = `Refund appeal submitted for ${refundTarget.invoiceNumber}. Admin will review it shortly.`;
+            setToast(msg);
+            appToast.success("Refund request submitted", msg);
             await fetchOrders();
           }}
         />

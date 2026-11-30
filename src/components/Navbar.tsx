@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { ShoppingBag, User as UserIcon } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
+import { isAdminPortalUser } from "@/lib/permissions";
 import { BrandLogoMark } from "@/components/BrandLogo";
 
 const emptySubscribe = () => () => {};
@@ -25,12 +26,11 @@ export default function Navbar() {
     return null;
   }
 
-  const isAdmin = user?.role === "admin";
+  const isAdmin = Boolean(user && isAdminPortalUser(user));
   const isLoggedInUser = Boolean(user && !isAdmin);
 
   const navLinks = [
     { label: "Home", href: "/" },
-    { label: "Products", href: "/products" },
     ...(isLoggedInUser ? [{ label: "My Receipts", href: "/my-orders" }] : []),
   ];
 

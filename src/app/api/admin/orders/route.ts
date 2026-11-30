@@ -6,8 +6,9 @@ import {
   parsePaginationParams,
   parseSortKey,
   parseSortOrder,
-  requireAdmin,
+  requirePermission,
 } from "@/lib/api-utils";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
 type OrderSortKey =
@@ -50,7 +51,7 @@ function buildOrderBy(
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requirePermission(PERMISSIONS.ORDERS_READ);
     if (auth.errorResponse) return auth.errorResponse;
 
     const searchParams = req.nextUrl.searchParams;
@@ -78,6 +79,8 @@ export async function GET(req: NextRequest) {
             { status: { contains: normalizedStatusSearch, mode: "insensitive" } },
             { userRef: { is: { name: { contains: search, mode: "insensitive" } } } },
             { userRef: { is: { email: { contains: search, mode: "insensitive" } } } },
+            { user: { path: ["name"], string_contains: search, mode: "insensitive" } },
+            { user: { path: ["email"], string_contains: search, mode: "insensitive" } },
             { productRef: { is: { title: { contains: search, mode: "insensitive" } } } },
             ...(hasNumericSearch ? [{ amount: numericSearch }] : []),
           ],

@@ -1,14 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { setAuthCookie, signToken } from "@/lib/auth";
+import {
+  claimGuestOrdersForUser,
+  clearAuthCookie,
+  setAuthCookie,
+  signToken,
+} from "@/lib/auth";
+import { recordActivity } from "@/lib/activity";
+import { recordAuditLog } from "@/lib/audit";
+import {
+  ACCOUNT_DEACTIVATED_CODE,
+  ACCOUNT_DEACTIVATED_MESSAGE,
+} from "@/lib/constants";
+import {
+  PERMISSIONS,
+  resolveEffectivePermissions,
+} from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, password } = await req.json();
+    const body = await req.json();
+    const email = typeof body?.email === "string" ? body.email : "";
+    const password = typeof body?.password === "string" ? body.password : "";
 
-    if (!email || !password) {
+    if (!email.trim() || !password) {
       return NextResponse.json(
         { error: "Email and password are required." },
         { status: 400 }
@@ -18,9 +35,24 @@ export async function POST(req: NextRequest) {
     const normalizedEmail = email.toLowerCase().trim();
     const user = await prisma.user.findUnique({
       where: { email: normalizedEmail },
+      include: {
+        assignedRole: {
+          select: { id: true, name: true, permissions: true },
+        },
+      },
     });
 
     if (!user || !user.password) {
+      await recordAuditLog({
+        req,
+        actor: { email: normalizedEmail },
+        action: "auth.login_failed",
+        category: "auth",
+        entityType: "User",
+        entityLabel: normalizedEmail,
+        status: "failure",
+        summary: `Failed login attempt for unknown email ${normalizedEmail}.`,
+      });
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 }
@@ -29,6 +61,22 @@ export async function POST(req: NextRequest) {
 
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
+      await recordAuditLog({
+        req,
+        actor: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+        },
+        action: "auth.login_failed",
+        category: "auth",
+        entityType: "User",
+        entityId: user.id,
+        entityLabel: user.email,
+        status: "failure",
+        summary: `Failed login attempt (invalid password) for ${user.email}.`,
+      });
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 }
@@ -36,17 +84,84 @@ export async function POST(req: NextRequest) {
     }
 
     if (!user.isActive) {
-      return NextResponse.json(
-        { error: "Your account is inactive. Please contact an administrator." },
+      await recordActivity({
+        req,
+        actor: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+        },
+        action: "auth.login_blocked",
+        category: "auth",
+        entityType: "User",
+        entityId: user.id,
+        entityLabel: user.email,
+        status: "warning",
+        summary: `Blocked login attempt for deactivated account ${user.name} (${user.email}).`,
+        notification: {
+          type: "warning",
+          title: "Blocked Deactivated Login",
+          message: `${user.name} (${user.email}) attempted to sign in while deactivated.`,
+          href: "/admin/users",
+          requiredPermission: PERMISSIONS.USERS_READ,
+        },
+      });
+      const response = NextResponse.json(
+        {
+          error: ACCOUNT_DEACTIVATED_MESSAGE,
+          code: ACCOUNT_DEACTIVATED_CODE,
+        },
         { status: 403 }
       );
+      clearAuthCookie(response);
+      return response;
     }
+
+    const effectivePermissions = resolveEffectivePermissions({
+      role: user.role,
+      roleId: user.roleId,
+      rolePermissions: user.assignedRole?.permissions,
+      directPermissions: user.permissions,
+    });
+    const roleName =
+      user.assignedRole?.name ?? (user.role === "admin" ? "Super Admin" : null);
 
     const token = signToken({
       userId: user.id,
       email: user.email,
       name: user.name,
-      role: user.role as "user" | "admin",
+      role: user.role,
+      roleId: user.roleId,
+      roleName,
+    });
+
+    await claimGuestOrdersForUser(user.id, user.email);
+
+    const isAdminActor = user.role === "admin" || effectivePermissions.length > 0;
+    await recordActivity({
+      req,
+      actor: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+      action: isAdminActor ? "auth.admin_login" : "auth.login",
+      category: "auth",
+      entityType: "User",
+      entityId: user.id,
+      entityLabel: user.email,
+      status: "success",
+      summary: `${isAdminActor ? "Admin" : "User"} ${user.name} (${user.email}) signed in.`,
+      metadata: { role: user.role, roleName },
+      notification: {
+        type: "info",
+        title: isAdminActor ? "Admin Signed In" : "User Signed In",
+        message: `${user.name} (${user.email}) signed in.`,
+        href: "/admin/audit-logs",
+        requiredPermission: PERMISSIONS.AUDIT_LOGS_READ,
+      },
     });
 
     const response = NextResponse.json({
@@ -57,6 +172,9 @@ export async function POST(req: NextRequest) {
         name: user.name,
         email: user.email,
         role: user.role,
+        roleId: user.roleId,
+        roleName,
+        permissions: effectivePermissions,
       },
     });
 

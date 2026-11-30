@@ -111,6 +111,7 @@ interface ReceiptViewProps {
   order: ReceiptData;
   backHref?: string;
   isAdminView?: boolean;
+  topBanner?: React.ReactNode;
 }
 
 function getInstrumentSummary(details?: ReceiptData["paymentDetails"]): string {
@@ -254,6 +255,7 @@ export default function ReceiptView({
   order,
   backHref = "/",
   isAdminView = false,
+  topBanner,
 }: ReceiptViewProps) {
   const statusLower = String(order.status || "").toLowerCase();
   const isPaid = statusLower === "paid" || statusLower === "succeeded";
@@ -364,7 +366,7 @@ export default function ReceiptView({
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8">
       {/* Top Action Bar outside card */}
-      <div className="mb-4 flex items-center justify-between gap-4">
+      <div className="mb-4 flex items-center justify-between gap-4 print:hidden">
         <Link
           href={backHref}
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-blue-600 transition-colors"
@@ -373,6 +375,8 @@ export default function ReceiptView({
           <span>{isAdminView ? "Back to Orders" : "Back to Store"}</span>
         </Link>
       </div>
+
+      {topBanner && <div className="mb-4 print:hidden">{topBanner}</div>}
 
       {/* Main Receipt Card */}
       <div className="relative overflow-hidden rounded-2xl border border-blue-100/90 bg-gradient-to-b from-[#f8fbff] via-white to-[#f2f7ff] shadow-[0_20px_60px_-18px_rgba(30,64,175,0.14)] text-slate-800">

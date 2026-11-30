@@ -30,6 +30,8 @@ import {
   validateRefundAmount,
 } from "@/components/RefundFormControls";
 import { useAdminTableState } from "@/hooks/useAdminTableState";
+import { useToast } from "@/context/ToastContext";
+import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { downloadCsvFile } from "@/lib/csv";
 import {
   computeClientRefundSummary,
@@ -188,6 +190,8 @@ function AdminRefundsContent() {
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const appToast = useToast();
+  const { refreshNotifications } = useAdminNotifications();
 
   const fetchRefunds = useCallback(async () => {
     try {
@@ -331,14 +335,22 @@ function AdminRefundsContent() {
         return;
       }
 
+      const successMsg = data.message || "Refund updated successfully.";
       setToast({
         type: "success",
-        message: data.message || "Refund updated successfully.",
+        message: successMsg,
       });
+      appToast.success(
+        action === "approve" ? "Refund approved" : "Refund rejected",
+        successMsg
+      );
+      void refreshNotifications({ silentToast: true });
       setReviewItem(null);
       await fetchRefunds();
     } catch (err: unknown) {
-      setDrawerError(getErrorMessage(err, "Network error processing refund."));
+      const errMsg = getErrorMessage(err, "Network error processing refund.");
+      setDrawerError(errMsg);
+      appToast.error("Refund action failed", errMsg);
     } finally {
       setSubmitting(false);
     }

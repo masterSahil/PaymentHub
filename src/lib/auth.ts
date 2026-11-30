@@ -1,9 +1,18 @@
+import { cache } from "react";
 import jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import {
+  isAdminPortalUser,
+  resolveEffectivePermissions,
+  type PermissionKey,
+} from "@/lib/permissions";
 
 export const AUTH_COOKIE_NAME = "apexvault_auth_token";
+export const GUEST_ORDER_COOKIE_NAME = "apexvault_guest_orders";
 const AUTH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60;
+const MAX_GUEST_COOKIE_ORDERS = 20;
 
 function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET?.trim();
@@ -17,8 +26,28 @@ export interface UserSessionPayload {
   userId: string;
   email: string;
   name: string;
-  role: "user" | "admin";
+  role: string;
+  roleId?: string | null;
+  roleName?: string | null;
+  permissions?: PermissionKey[];
 }
+
+export interface AuthenticatedSessionUser extends UserSessionPayload {
+  permissions: PermissionKey[];
+  createdAt: Date;
+}
+
+export type AuthSessionResolution =
+  | {
+      status: "authenticated";
+      user: AuthenticatedSessionUser;
+      hasCookie: true;
+    }
+  | {
+      status: "deactivated" | "unauthenticated";
+      user: null;
+      hasCookie: boolean;
+    };
 
 export function signToken(payload: UserSessionPayload): string {
   return jwt.sign(payload, getJwtSecret(), { expiresIn: "7d" });
@@ -32,11 +61,80 @@ export function verifyToken(token: string): UserSessionPayload | null {
   }
 }
 
-export async function getCurrentUser(): Promise<UserSessionPayload | null> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
-  if (!token) return null;
-  return verifyToken(token);
+/**
+ * Resolves the current auth cookie against the database so deactivated or deleted
+ * accounts are invalidated immediately across API routes and Server Components.
+ */
+export const resolveAuthSession = cache(
+  async (): Promise<AuthSessionResolution> => {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
+    if (!token) {
+      return { status: "unauthenticated", user: null, hasCookie: false };
+    }
+
+    const payload = verifyToken(token);
+    if (!payload?.userId) {
+      return { status: "unauthenticated", user: null, hasCookie: true };
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        roleId: true,
+        permissions: true,
+        assignedRole: {
+          select: {
+            id: true,
+            name: true,
+            permissions: true,
+          },
+        },
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    if (!user) {
+      return { status: "unauthenticated", user: null, hasCookie: true };
+    }
+
+    if (!user.isActive) {
+      return { status: "deactivated", user: null, hasCookie: true };
+    }
+
+    const effectivePermissions = resolveEffectivePermissions({
+      role: user.role,
+      roleId: user.roleId,
+      rolePermissions: user.assignedRole?.permissions,
+      directPermissions: user.permissions,
+    });
+
+    return {
+      status: "authenticated",
+      hasCookie: true,
+      user: {
+        userId: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        roleId: user.roleId,
+        roleName: user.assignedRole?.name ?? (user.role === "admin" ? "Super Admin" : null),
+        permissions: effectivePermissions,
+        createdAt: user.createdAt,
+      },
+    };
+  }
+);
+
+export async function getCurrentUser(): Promise<AuthenticatedSessionUser | null> {
+  const resolution = await resolveAuthSession();
+  if (resolution.status !== "authenticated") return null;
+  return resolution.user;
 }
 
 export function setAuthCookie(response: NextResponse, token: string): void {
@@ -57,4 +155,97 @@ export function clearAuthCookie(response: NextResponse): void {
     maxAge: 0,
     path: "/",
   });
+}
+
+/** Reads the signed httpOnly guest-order cookie and returns authorized guest order IDs. */
+export async function getGuestOrderIds(): Promise<string[]> {
+  try {
+    const cookieStore = await cookies();
+    const raw = cookieStore.get(GUEST_ORDER_COOKIE_NAME)?.value;
+    if (!raw) return [];
+    const decoded = jwt.verify(raw, getJwtSecret()) as { orderIds?: unknown };
+    if (!Array.isArray(decoded?.orderIds)) return [];
+    return decoded.orderIds.filter(
+      (id): id is string => typeof id === "string" && id.trim().length > 0
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function hasGuestOrderAccess(orderId: string): Promise<boolean> {
+  const ids = await getGuestOrderIds();
+  return ids.includes(orderId);
+}
+
+/** Checks if the caller (authenticated owner/admin or guest cookie holder) owns the order. */
+export async function canAccessOrder(
+  order: { id: string; userId?: string | null; user?: unknown },
+  session: AuthenticatedSessionUser | null
+): Promise<boolean> {
+  if (session) {
+    if (isAdminPortalUser(session)) return true;
+    const orderUser =
+      order.user && typeof order.user === "object"
+        ? (order.user as { userId?: unknown })
+        : null;
+    if (order.userId === session.userId || orderUser?.userId === session.userId) {
+      return true;
+    }
+  }
+  if (!order.userId) {
+    return hasGuestOrderAccess(order.id);
+  }
+  return false;
+}
+
+/** Signs and attaches an updated httpOnly cookie granting receipt/verify access for guest orders. */
+export function setGuestOrderCookie(
+  response: NextResponse,
+  orderId: string,
+  existingOrderIds: readonly string[] = []
+): void {
+  const nextIds = Array.from(
+    new Set([orderId, ...existingOrderIds])
+  ).slice(0, MAX_GUEST_COOKIE_ORDERS);
+  const token = jwt.sign({ orderIds: nextIds }, getJwtSecret(), {
+    expiresIn: "7d",
+  });
+  response.cookies.set(GUEST_ORDER_COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: AUTH_COOKIE_MAX_AGE,
+    path: "/",
+  });
+}
+
+/**
+ * Links any guest orders placed in the current browser session (matching the
+ * user's verified account email) to their account upon login or registration.
+ */
+export async function claimGuestOrdersForUser(
+  userId: string,
+  email: string
+): Promise<number> {
+  try {
+    const guestOrderIds = await getGuestOrderIds();
+    if (guestOrderIds.length === 0) return 0;
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const result = await prisma.order.updateMany({
+      where: {
+        id: { in: guestOrderIds },
+        userId: null,
+        user: { path: ["email"], equals: normalizedEmail },
+      },
+      data: {
+        userId,
+      },
+    });
+    return result.count;
+  } catch (err) {
+    console.error("[Claim Guest Orders Error]", err);
+    return 0;
+  }
 }

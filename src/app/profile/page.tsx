@@ -1,21 +1,21 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { useToast } from "@/context/ToastContext";
 import { CardSkeleton } from "@/components/Skeletons";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
-import { getErrorMessage } from "@/lib/utils";
+import { buildErrorPageUrl, getErrorMessage } from "@/lib/utils";
 import { User, Key, Loader2, LogOut } from "lucide-react";
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { setUser, refreshAuth } = useAuth();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const { user, loading: authLoading, setUser, refreshAuth } = useAuth();
+  const toast = useToast();
+  const [editedName, setEditedName] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{
@@ -25,18 +25,8 @@ export default function ProfilePage() {
   }>({});
   const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
 
-  useEffect(() => {
-    fetch("/api/auth/me")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.user) {
-          setName(data.user.name);
-          setEmail(data.user.email);
-        }
-      })
-      .catch((err) => console.error("[Profile Auth Fetch Error]", err))
-      .finally(() => setLoading(false));
-  }, []);
+  const name = editedName ?? user?.name ?? "";
+  const email = user?.email ?? "";
 
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,16 +68,41 @@ export default function ProfilePage() {
       });
 
       const data = await res.json();
+      if (res.status === 401) {
+        await refreshAuth();
+        return;
+      }
+      if (res.status >= 500) {
+        const errMessage = getErrorMessage(
+          data.error,
+          "Unable to update profile right now due to a server error."
+        );
+        toast.error("Service error", errMessage);
+        router.push(
+          buildErrorPageUrl({
+            status: res.status,
+            title: "Profile Update Unavailable",
+            message: errMessage,
+            back: "/profile",
+          })
+        );
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || "Failed to update profile.");
       }
 
-      setMessage({ text: data.message || "Profile updated successfully!", type: "success" });
+      const successText = data.message || "Profile updated successfully!";
+      setMessage({ text: successText, type: "success" });
+      toast.success("Profile updated", successText);
+      setEditedName(null);
       setCurrentPassword("");
       setNewPassword("");
       await refreshAuth();
     } catch (err: unknown) {
-      setMessage({ text: getErrorMessage(err, "Failed to update profile."), type: "error" });
+      const errText = getErrorMessage(err, "Failed to update profile.");
+      setMessage({ text: errText, type: "error" });
+      toast.error("Update failed", errText);
     } finally {
       setUpdating(false);
     }
@@ -102,18 +117,21 @@ export default function ProfilePage() {
         throw new Error("Failed to log out.");
       }
       setUser(null);
+      toast.info("Signed out", "You have been logged out.");
       router.push("/login");
       router.refresh();
     } catch (err: unknown) {
+      const errText = getErrorMessage(err, "Failed to log out.");
       setMessage({
-        text: getErrorMessage(err, "Failed to log out."),
+        text: errText,
         type: "error",
       });
+      toast.error("Logout failed", errText);
       setLoggingOut(false);
     }
   };
 
-  if (loading) {
+  if (authLoading) {
     return (
       <div className="max-w-xl mx-auto px-4 py-12">
         <CardSkeleton />
@@ -173,7 +191,7 @@ export default function ProfilePage() {
                 type="text"
                 value={name}
                 onChange={(e) => {
-                  setName(e.target.value);
+                  setEditedName(e.target.value);
                   if (fieldErrors.name) {
                     setFieldErrors((prev) => ({ ...prev, name: undefined }));
                   }

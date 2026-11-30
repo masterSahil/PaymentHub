@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import {
+  buildPaginationResult,
+  parsePaginationParams,
+} from "@/lib/api-utils";
+import { getErrorMessage } from "@/lib/utils";
 
 export async function GET(req: NextRequest) {
   try {
@@ -9,12 +14,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const searchParams = req.nextUrl.searchParams;
-    const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
-    const limit = Math.min(
-      50,
-      Math.max(1, Number.parseInt(searchParams.get("limit") || "10", 10) || 10)
-    );
+    const { page, limit } = parsePaginationParams(req.nextUrl.searchParams);
 
     const where = {
       OR: [
@@ -23,22 +23,21 @@ export async function GET(req: NextRequest) {
       ],
     };
 
-    const [totalCount, orders] = await Promise.all([
-      prisma.order.count({ where }),
-      prisma.order.findMany({
-        where,
-        include: {
-          refunds: {
-            orderBy: { createdAt: "desc" },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-    ]);
+    const totalCount = await prisma.order.count({ where });
+    const pagination = buildPaginationResult(page, limit, totalCount);
 
-    const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+    const orders = await prisma.order.findMany({
+      where,
+      include: {
+        refunds: {
+          orderBy: { createdAt: "desc" },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      skip: pagination.skip,
+      take: pagination.take,
+    });
+
     const formatted = orders.map((o: Record<string, unknown> & { id: string }) => ({
       ...o,
       _id: o.id,
@@ -48,14 +47,16 @@ export async function GET(req: NextRequest) {
       success: true,
       orders: formatted,
       pagination: {
-        page,
-        limit,
-        totalCount,
-        totalPages,
+        page: pagination.page,
+        limit: pagination.limit,
+        totalCount: pagination.totalCount,
+        totalPages: pagination.totalPages,
       },
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Failed to load receipts";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to load receipts.") },
+      { status: 500 }
+    );
   }
 }

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { recordActivity } from "@/lib/activity";
+import { PERMISSIONS } from "@/lib/permissions";
 import {
   buildRazorpayFailureDetails,
   buildRazorpayPaymentDetails,
@@ -123,6 +125,29 @@ export async function POST(req: NextRequest) {
       });
 
       const syncedOrder = await syncOrderRefundTotals(order.id);
+      await recordActivity({
+        req,
+        actor: { name: "Razorpay Webhook", role: "system" },
+        action: `webhook.${eventName}`,
+        category: "refund",
+        entityType: "Order",
+        entityId: order.id,
+        entityLabel: order.invoiceNumber,
+        status: nextRefundStatus === "failed" ? "failure" : "success",
+        summary: `Webhook "${eventName}" updated refund status (${nextRefundStatus}) for ${order.invoiceNumber}.`,
+        metadata: {
+          event: eventName,
+          razorpayRefundId: refundEntity.id,
+          refundStatus: nextRefundStatus,
+        },
+        notification: {
+          type: nextRefundStatus === "failed" ? "error" : "info",
+          title: "Razorpay Refund Webhook",
+          message: `Event ${eventName} (${nextRefundStatus}) on ${order.invoiceNumber}.`,
+          href: "/admin/refunds",
+          requiredPermission: PERMISSIONS.REFUNDS_READ,
+        },
+      });
       return NextResponse.json({
         received: true,
         event: eventName,
@@ -151,7 +176,7 @@ export async function POST(req: NextRequest) {
         `webhook:${eventName}`
       );
 
-      await prisma.order.updateMany({
+      const updated = await prisma.order.updateMany({
         where: {
           id: order.id,
           status: { in: ["pending", "failed"] },
@@ -160,6 +185,33 @@ export async function POST(req: NextRequest) {
           status: "paid",
           razorpayPaymentId: razorpayPaymentId || order.razorpayPaymentId,
           paymentDetails: paymentDetails as unknown as Prisma.InputJsonValue,
+        },
+      });
+
+      if (updated.count === 0) {
+        return NextResponse.json({
+          received: true,
+          idempotent: true,
+          orderId: order.id,
+        });
+      }
+
+      await recordActivity({
+        req,
+        actor: { name: "Razorpay Webhook", role: "system" },
+        action: `webhook.${eventName}`,
+        category: "order",
+        entityType: "Order",
+        entityId: order.id,
+        entityLabel: order.invoiceNumber,
+        summary: `Webhook "${eventName}" confirmed payment for order ${order.invoiceNumber}.`,
+        metadata: { event: eventName, razorpayPaymentId },
+        notification: {
+          type: "success",
+          title: "Payment Confirmed via Webhook",
+          message: `${order.invoiceNumber} marked Paid via ${eventName}.`,
+          href: "/admin/orders",
+          requiredPermission: PERMISSIONS.ORDERS_READ,
         },
       });
 
@@ -178,7 +230,7 @@ export async function POST(req: NextRequest) {
         `webhook:${eventName}`
       );
 
-      await prisma.order.updateMany({
+      const updated = await prisma.order.updateMany({
         where: {
           id: order.id,
           status: { in: ["pending", "failed"] },
@@ -187,6 +239,34 @@ export async function POST(req: NextRequest) {
           status: "failed",
           razorpayPaymentId: razorpayPaymentId || order.razorpayPaymentId,
           paymentDetails: failureDetails as unknown as Prisma.InputJsonValue,
+        },
+      });
+
+      if (updated.count === 0) {
+        return NextResponse.json({
+          received: true,
+          idempotent: true,
+          orderId: order.id,
+        });
+      }
+
+      await recordActivity({
+        req,
+        actor: { name: "Razorpay Webhook", role: "system" },
+        action: `webhook.${eventName}`,
+        category: "order",
+        entityType: "Order",
+        entityId: order.id,
+        entityLabel: order.invoiceNumber,
+        status: "failure",
+        summary: `Webhook "${eventName}" recorded payment failure for ${order.invoiceNumber}.`,
+        metadata: { event: eventName, razorpayPaymentId },
+        notification: {
+          type: "error",
+          title: "Payment Failed Webhook",
+          message: `${order.invoiceNumber} payment failed (${eventName}).`,
+          href: "/admin/orders",
+          requiredPermission: PERMISSIONS.ORDERS_READ,
         },
       });
 

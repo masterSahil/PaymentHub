@@ -6,8 +6,9 @@ import {
   parsePaginationParams,
   parseSortKey,
   parseSortOrder,
-  requireAdmin,
+  requirePermission,
 } from "@/lib/api-utils";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
 type RefundSortKey =
@@ -50,7 +51,7 @@ function buildRefundOrderBy(
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requirePermission(PERMISSIONS.REFUNDS_READ);
     if (auth.errorResponse) return auth.errorResponse;
 
     const searchParams = req.nextUrl.searchParams;
@@ -97,6 +98,20 @@ export async function GET(req: NextRequest) {
                 userRef: {
                   is: { email: { contains: search, mode: "insensitive" } },
                 },
+              },
+            },
+          },
+          {
+            order: {
+              is: {
+                user: { path: ["name"], string_contains: search, mode: "insensitive" },
+              },
+            },
+          },
+          {
+            order: {
+              is: {
+                user: { path: ["email"], string_contains: search, mode: "insensitive" },
               },
             },
           },

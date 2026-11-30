@@ -4,8 +4,14 @@ import React, { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Script from "next/script";
 import { useRouter } from "next/navigation";
+import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
-import { getErrorMessage } from "@/lib/utils";
+import { useToast } from "@/context/ToastContext";
+import GuestOrAuthModal, {
+  type GuestCheckoutInfo,
+} from "@/components/checkout/GuestOrAuthModal";
+import { ACCOUNT_DEACTIVATED_CODE } from "@/lib/constants";
+import { buildErrorPageUrl, getErrorMessage } from "@/lib/utils";
 import {
   ShieldCheck,
   Lock,
@@ -53,8 +59,11 @@ const emptySubscribe = () => () => {};
 
 export default function CheckoutPage() {
   const router = useRouter();
+  const { user, loading: authLoading, refreshAuth } = useAuth();
+  const toast = useToast();
   const { cart, removeFromCart, updateQuantity, subtotal, vatAmount, totalAmount, clearCart } =
     useCart();
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [scriptLoaded, setScriptLoaded] = useState(false);
   const razorpayGlobalReady = useSyncExternalStore(
@@ -65,7 +74,10 @@ export default function CheckoutPage() {
   const [error, setError] = useState<string | null>(null);
   const [failedOrderId, setFailedOrderId] = useState<string | null>(null);
 
-  const handleCheckout = async () => {
+  const initiateRazorpayPayment = async (params?: {
+    guest?: GuestCheckoutInfo;
+    fromModal?: boolean;
+  }) => {
     if (cart.length === 0) return;
 
     setSubmitting(true);
@@ -87,13 +99,39 @@ export default function CheckoutPage() {
             id: item.id,
             quantity: item.quantity,
           })),
+          ...(params?.guest ? { guest: params.guest } : {}),
         }),
       });
 
       const data = await res.json();
 
-      if (res.status === 401) {
-        throw new Error("Please log in first before proceeding to payment.");
+      if (res.status === 401 || (res.status === 403 && data.code === ACCOUNT_DEACTIVATED_CODE && user)) {
+        setSubmitting(false);
+        if (user) {
+          await refreshAuth();
+          return;
+        }
+        setAuthModalOpen(true);
+        return;
+      }
+
+      if (res.status >= 500) {
+        setSubmitting(false);
+        setAuthModalOpen(false);
+        const errMessage = getErrorMessage(
+          data.error,
+          "Unable to start checkout right now due to a server error."
+        );
+        toast.error("Checkout unavailable", errMessage);
+        router.push(
+          buildErrorPageUrl({
+            status: res.status,
+            title: "Checkout Temporarily Unavailable",
+            message: errMessage,
+            back: "/checkout",
+          })
+        );
+        return;
       }
 
       if (!res.ok || !data.success) {
@@ -103,6 +141,9 @@ export default function CheckoutPage() {
       if (!data.keyId) {
         throw new Error("Razorpay Key ID is missing. Add NEXT_PUBLIC_RAZORPAY_KEY_ID in .env.");
       }
+
+      // Close checkout choice modal right before opening Razorpay popup
+      setAuthModalOpen(false);
 
       // 3. Configure Razorpay Standard Checkout popup options
       const options = {
@@ -115,6 +156,7 @@ export default function CheckoutPage() {
         prefill: {
           name: data.customer?.name || "",
           email: data.customer?.email || "",
+          ...(data.customer?.contact ? { contact: data.customer.contact } : {}),
         },
         notes: {
           internalOrderId: data.orderId,
@@ -155,13 +197,19 @@ export default function CheckoutPage() {
             }
 
             clearCart();
+            toast.success(
+              "Payment confirmed",
+              `Order ${data.invoiceNumber} has been placed.`
+            );
             router.push(
               `/orders/success?orderId=${encodeURIComponent(
                 data.orderId
               )}&ref=${encodeURIComponent(data.invoiceNumber)}&amount=${data.amount}`
             );
           } catch (verifyErr: unknown) {
-            setError(getErrorMessage(verifyErr, "Could not verify payment."));
+            const msg = getErrorMessage(verifyErr, "Could not verify payment.");
+            setError(msg);
+            toast.error("Verification failed", msg);
             setSubmitting(false);
           }
         },
@@ -196,15 +244,32 @@ export default function CheckoutPage() {
         }
 
         setError(desc);
+        toast.error("Payment failed", desc);
         setSubmitting(false);
       });
       rzp.open();
     } catch (err: unknown) {
-      setError(
-        getErrorMessage(err, "An unexpected error occurred during checkout.")
+      const msg = getErrorMessage(
+        err,
+        "An unexpected error occurred during checkout."
       );
       setSubmitting(false);
+      if (params?.fromModal) {
+        throw err;
+      }
+      setError(msg);
+      toast.error("Checkout error", msg);
     }
+  };
+
+  const handleCheckout = () => {
+    if (cart.length === 0 || authLoading) return;
+    if (!user) {
+      setError(null);
+      setAuthModalOpen(true);
+      return;
+    }
+    void initiateRazorpayPayment();
   };
 
   return (
@@ -415,7 +480,7 @@ export default function CheckoutPage() {
             <button
               type="button"
               onClick={handleCheckout}
-              disabled={submitting}
+              disabled={submitting || authLoading}
               className="w-full py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold text-sm shadow-md shadow-blue-500/25 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60"
             >
               {submitting ? (
@@ -472,6 +537,15 @@ export default function CheckoutPage() {
           </div>
         </div>
       )}
+
+      <GuestOrAuthModal
+        isOpen={authModalOpen}
+        totalAmount={totalAmount}
+        onClose={() => setAuthModalOpen(false)}
+        onProceedAsGuest={async (guest) => {
+          await initiateRazorpayPayment({ guest, fromModal: true });
+        }}
+      />
     </div>
   );
 }

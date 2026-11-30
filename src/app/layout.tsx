@@ -4,6 +4,7 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { AuthProvider } from "@/context/AuthContext";
 import { CartProvider } from "@/context/CartContext";
+import { ToastProvider } from "@/context/ToastContext";
 import { Suspense } from "react";
 
 export const metadata: Metadata = {
@@ -22,17 +23,19 @@ export default function RootLayout({
         className="min-h-full flex flex-col bg-[#f8fafc] text-slate-900 selection:bg-blue-500/20 selection:text-blue-700"
         style={{ colorScheme: "light", backgroundColor: "#f8fafc", color: "#0f172a" }}
       >
-        <AuthProvider>
-          <CartProvider>
-            <Suspense fallback={<div className="h-16 border-b border-slate-100 bg-white" />}>
-              <Navbar />
-            </Suspense>
-            <main className="flex-1 bg-[#f8fafc]" style={{ backgroundColor: "#f8fafc" }}>
-              {children}
-            </main>
-            <Footer />
-          </CartProvider>
-        </AuthProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <CartProvider>
+              <Suspense fallback={<div className="h-16 border-b border-slate-100 bg-white" />}>
+                <Navbar />
+              </Suspense>
+              <main className="flex-1 bg-[#f8fafc]" style={{ backgroundColor: "#f8fafc" }}>
+                {children}
+              </main>
+              <Footer />
+            </CartProvider>
+          </AuthProvider>
+        </ToastProvider>
       </body>
     </html>
   );

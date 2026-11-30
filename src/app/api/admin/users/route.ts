@@ -6,8 +6,9 @@ import {
   parsePaginationParams,
   parseSortKey,
   parseSortOrder,
-  requireAdmin,
+  requirePermission,
 } from "@/lib/api-utils";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
 type UserSortKey = "name" | "email" | "orderCount" | "isActive" | "createdAt";
@@ -54,7 +55,7 @@ async function buildOrderCountByUserId(): Promise<Map<string, number>> {
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requirePermission(PERMISSIONS.USERS_READ);
     if (auth.errorResponse) return auth.errorResponse;
 
     const searchParams = req.nextUrl.searchParams;

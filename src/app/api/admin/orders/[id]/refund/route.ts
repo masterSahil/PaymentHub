@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/api-utils";
+import { recordActivity, toAuditActor } from "@/lib/activity";
+import { PERMISSIONS } from "@/lib/permissions";
 import { executeRazorpayRefundForOrder, resolveRefundHttpError } from "@/lib/refunds";
 
 /**
@@ -14,10 +16,9 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getCurrentUser();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-    }
+    const auth = await requirePermission(PERMISSIONS.ORDERS_REFUND);
+    if (auth.errorResponse) return auth.errorResponse;
+    const session = auth.session;
 
     const { id } = await params;
     const body = await req.json();
@@ -38,6 +39,33 @@ export async function POST(
       reason,
       adminNote,
       requestedBy: "admin",
+    });
+
+    const invoiceLabel = result.order?.invoiceNumber || id;
+    await recordActivity({
+      req,
+      actor: toAuditActor(session),
+      action: "refund.initiated",
+      category: "refund",
+      entityType: "Refund",
+      entityId: result.refund.id,
+      entityLabel: invoiceLabel,
+      summary: `${session.name} initiated ₹${Number(result.refund.amount).toFixed(2)} direct refund on ${invoiceLabel}.`,
+      metadata: {
+        orderId: id,
+        invoiceNumber: invoiceLabel,
+        amount: result.refund.amount,
+        speed,
+        reason,
+        razorpayRefundId: result.refund.razorpayRefundId,
+      },
+      notification: {
+        type: "success",
+        title: "Direct Refund Initiated",
+        message: `₹${Number(result.refund.amount).toFixed(2)} refund initiated on ${invoiceLabel} by ${session.name}.`,
+        href: "/admin/orders",
+        requiredPermission: PERMISSIONS.ORDERS_READ,
+      },
     });
 
     return NextResponse.json({

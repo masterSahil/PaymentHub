@@ -7,17 +7,36 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model User {
-  id        String   @id @default(cuid())
-  name      String
-  email     String   @unique
-  password  String
-  role      String   @default("user")
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  orders    Order[]
+model Role {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  permissions String[] @default([])
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  users       User[]
 
+  @@map("roles")
+}
+
+model User {
+  id           String             @id @default(cuid())
+  name         String
+  email        String             @unique
+  password     String
+  role         String             @default("user")
+  roleId       String?
+  assignedRole Role?              @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  permissions  String[]           @default([])
+  isActive     Boolean            @default(true)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  orders       Order[]
+  readReceipts NotificationRead[]
+
+  @@index([roleId])
   @@map("users")
 }
 
@@ -32,6 +51,7 @@ model Product {
   badge       String?  @default("")
   category    String   @default("Hardware")
   imageUrl    String?  @default("")
+  images      String[] @default([])
   inStock     Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -108,4 +128,68 @@ model PaymentWebhookLog {
   @@index([orderId])
   @@index([chargeId])
   @@map("payment_webhook_logs")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorId     String?
+  actorName   String?
+  actorEmail  String?
+  actorRole   String?
+  action      String
+  category    String
+  entityType  String
+  entityId    String?
+  entityLabel String?
+  status      String   @default("success")
+  summary     String
+  metadata    Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actorId])
+  @@index([category])
+  @@index([action])
+  @@index([status])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id                 String             @id @default(cuid())
+  audience           String             @default("admin")
+  targetUserId       String?
+  requiredPermission String?
+  type               String             @default("info")
+  category           String
+  title              String
+  message            String
+  href               String?
+  actorId            String?
+  actorName          String?
+  entityType         String?
+  entityId           String?
+  metadata           Json?
+  createdAt          DateTime           @default(now())
+  reads              NotificationRead[]
+
+  @@index([audience, createdAt])
+  @@index([targetUserId, createdAt])
+  @@index([category])
+  @@map("notifications")
+}
+
+model NotificationRead {
+  id             String       @id @default(cuid())
+  notificationId String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  readAt         DateTime     @default(now())
+
+  @@unique([notificationId, userId])
+  @@index([userId, readAt])
+  @@map("notification_reads")
 }

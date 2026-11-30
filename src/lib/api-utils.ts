@@ -1,5 +1,13 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, type UserSessionPayload } from "@/lib/auth";
+import {
+  getCurrentUser,
+  type AuthenticatedSessionUser,
+} from "@/lib/auth";
+import {
+  hasAnyPermission,
+  isAdminPortalUser,
+  type PermissionKey,
+} from "@/lib/permissions";
 
 export type SortOrder = "asc" | "desc";
 
@@ -11,15 +19,15 @@ export interface PaginationMeta {
 }
 
 /**
- * Verifies the current request belongs to an authenticated admin user.
- * Returns either the session payload or a ready-to-return 403 JSON response.
+ * Verifies the current request belongs to an authenticated admin-portal user.
+ * Supports built-in admins and future RBAC team members with assigned permissions.
  */
 export async function requireAdmin(): Promise<
-  | { session: UserSessionPayload; errorResponse?: undefined }
+  | { session: AuthenticatedSessionUser; errorResponse?: undefined }
   | { session?: undefined; errorResponse: NextResponse }
 > {
   const session = await getCurrentUser();
-  if (!session || session.role !== "admin") {
+  if (!session || !isAdminPortalUser(session)) {
     return {
       errorResponse: NextResponse.json(
         { error: "Admin access required." },
@@ -28,6 +36,32 @@ export async function requireAdmin(): Promise<
     };
   }
   return { session };
+}
+
+/**
+ * Verifies the current request belongs to an authenticated user holding
+ * at least one of the required RBAC permissions.
+ */
+export async function requirePermission(
+  required: PermissionKey | readonly PermissionKey[]
+): Promise<
+  | { session: AuthenticatedSessionUser; errorResponse?: undefined }
+  | { session?: undefined; errorResponse: NextResponse }
+> {
+  const auth = await requireAdmin();
+  if (auth.errorResponse) return auth;
+
+  const list = Array.isArray(required) ? required : [required];
+  if (!hasAnyPermission(auth.session.permissions, list)) {
+    return {
+      errorResponse: NextResponse.json(
+        { error: "You do not have permission to perform this action." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return auth;
 }
 
 /** Parses a sort direction query param into a Prisma-safe "asc" | "desc". */

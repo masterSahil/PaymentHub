@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireAdmin } from "@/lib/api-utils";
+import { requirePermission } from "@/lib/api-utils";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
 export async function GET() {
   try {
-    const auth = await requireAdmin();
+    const auth = await requirePermission(PERMISSIONS.DASHBOARD_VIEW);
     if (auth.errorResponse) return auth.errorResponse;
 
     const sevenDaysAgo = new Date();

@@ -23,6 +23,8 @@ import {
   useTableControls,
   type TablePaginationState,
 } from "@/hooks/useAdminTableState";
+import { useToast } from "@/context/ToastContext";
+import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { DEFAULT_ADMIN_PAGE_LIMIT, MAX_ADMIN_PAGE_LIMIT } from "@/lib/constants";
 import { formatINR, getErrorMessage } from "@/lib/utils";
 
@@ -127,6 +129,8 @@ function AdminReconciliationContent() {
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const appToast = useToast();
+  const { refreshNotifications } = useAdminNotifications();
 
   const {
     setLoading: setOrdersLoading,
@@ -378,29 +382,36 @@ function AdminReconciliationContent() {
         });
         const data = await res.json();
         if (!res.ok) {
+          const errMsg = data.error || "Failed to run reconciliation sync.";
           setToast({
             type: "error",
-            message: data.error || "Failed to run reconciliation sync.",
+            message: errMsg,
           });
+          appToast.error("Reconciliation failed", errMsg);
           return;
         }
 
+        const successMsg = data.message || "Reconciliation completed.";
         setToast({
           type: "success",
-          message: data.message || "Reconciliation completed.",
+          message: successMsg,
         });
+        appToast.success("Reconciliation completed", successMsg);
+        void refreshNotifications({ silentToast: true });
         setAllLoading(true);
         await loadData();
       } catch (err: unknown) {
+        const errMsg = getErrorMessage(err, "Network error during Razorpay sync.");
         setToast({
           type: "error",
-          message: getErrorMessage(err, "Network error during Razorpay sync."),
+          message: errMsg,
         });
+        appToast.error("Reconciliation failed", errMsg);
       } finally {
         setSyncing(false);
       }
     },
-    [loadData, setAllLoading]
+    [loadData, setAllLoading, appToast, refreshNotifications]
   );
 
   const pendingOrderColumns = useMemo<ColumnDef<ReconcilePendingOrder, unknown>[]>(

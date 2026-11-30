@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getCurrentUser } from "@/lib/auth";
+import { canAccessOrder, getCurrentUser } from "@/lib/auth";
+import { getErrorMessage } from "@/lib/utils";
 
 interface OrderUserJson {
   userId?: string;
@@ -52,14 +53,6 @@ export async function GET(
     const { id } = await params;
     const session = await getCurrentUser();
 
-    // 1. Require authenticated session
-    if (!session) {
-      return NextResponse.json(
-        { error: "Authentication required to access this receipt." },
-        { status: 401 }
-      );
-    }
-
     const order = await prisma.order.findUnique({
       where: { id },
       select: {
@@ -103,18 +96,20 @@ export async function GET(
       return NextResponse.json({ error: "Order not found." }, { status: 404 });
     }
 
-    // 2. Enforce ownership: only the buyer or an admin can access the receipt
-    const orderUser = order.user as OrderUserJson | null;
-    const isOwner =
-      order.userId === session.userId || orderUser?.userId === session.userId;
-    const isAdmin = session.role === "admin";
-
-    if (!isOwner && !isAdmin) {
+    // 2. Enforce ownership: buyer (authenticated or guest session cookie) or admin
+    const allowed = await canAccessOrder(order, session);
+    if (!allowed) {
       return NextResponse.json(
-        { error: "Unauthorized access to receipt." },
-        { status: 403 }
+        {
+          error: session
+            ? "Unauthorized access to receipt."
+            : "Authentication required to access this receipt.",
+        },
+        { status: session ? 403 : 401 }
       );
     }
+
+    const orderUser = order.user as OrderUserJson | null;
 
     // 3. Project only safe client-facing receipt fields (strip internal IDs, signatures, and merchant fees)
     const rawDetails = order.paymentDetails as PaymentDetailsJson | null;
@@ -182,8 +177,9 @@ export async function GET(
       },
     });
   } catch (error: unknown) {
-    const message =
-      error instanceof Error ? error.message : "Failed to fetch receipt.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to fetch receipt.") },
+      { status: 500 }
+    );
   }
 }

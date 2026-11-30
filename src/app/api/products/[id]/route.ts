@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getCurrentUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/api-utils";
+import { recordActivity, toAuditActor } from "@/lib/activity";
+import { buildAuditChanges } from "@/lib/audit";
+import { PERMISSIONS } from "@/lib/permissions";
+import {
+  formatProductRecord,
+  normalizeProductImages,
+} from "@/lib/product-images";
 import { getErrorMessage } from "@/lib/utils";
 
 export async function GET(
@@ -20,7 +27,7 @@ export async function GET(
 
     return NextResponse.json({
       success: true,
-      product: { ...product, _id: product.id },
+      product: formatProductRecord(product),
     });
   } catch (error: unknown) {
     return NextResponse.json({ error: getErrorMessage(error) }, { status: 500 });
@@ -32,10 +39,8 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getCurrentUser();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-    }
+    const auth = await requirePermission(PERMISSIONS.PRODUCTS_WRITE);
+    if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await params;
     const body = await req.json();
@@ -72,7 +77,17 @@ export async function PUT(
     }
     if (body.badge !== undefined) updateData.badge = String(body.badge).trim();
     if (body.category !== undefined) updateData.category = String(body.category).trim() || "Hardware";
-    if (body.imageUrl !== undefined) updateData.imageUrl = String(body.imageUrl).trim();
+    if (body.images !== undefined || body.imageUrl !== undefined) {
+      const { images, error: imageError } = normalizeProductImages(
+        body.images,
+        body.imageUrl
+      );
+      if (imageError) {
+        return NextResponse.json({ error: imageError }, { status: 400 });
+      }
+      updateData.images = images;
+      updateData.imageUrl = images[0] ?? "";
+    }
     if (body.inStock !== undefined) updateData.inStock = Boolean(body.inStock);
 
     const updated = await prisma.product.update({
@@ -80,9 +95,34 @@ export async function PUT(
       data: updateData,
     });
 
+    const changes = buildAuditChanges(
+      existing as unknown as Record<string, unknown>,
+      updated as unknown as Record<string, unknown>,
+      ["title", "description", "price", "category", "badge", "inStock", "features", "images"]
+    );
+
+    await recordActivity({
+      req,
+      actor: toAuditActor(auth.session),
+      action: "product.updated",
+      category: "product",
+      entityType: "Product",
+      entityId: updated.id,
+      entityLabel: updated.title,
+      summary: `${auth.session.name} updated product "${updated.title}".`,
+      metadata: { changes },
+      notification: {
+        type: "info",
+        title: "Product Updated",
+        message: `"${updated.title}" was updated by ${auth.session.name}.`,
+        href: "/admin/products",
+        requiredPermission: PERMISSIONS.PRODUCTS_READ,
+      },
+    });
+
     return NextResponse.json({
       success: true,
-      product: { ...updated, _id: updated.id },
+      product: formatProductRecord(updated),
     });
   } catch (error: unknown) {
     console.error("[Product PUT Error]", error);
@@ -98,10 +138,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getCurrentUser();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-    }
+    const auth = await requirePermission(PERMISSIONS.PRODUCTS_DELETE);
+    if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await params;
     const existing = await prisma.product.findUnique({ where: { id } });
@@ -111,6 +149,30 @@ export async function DELETE(
 
     await prisma.product.delete({
       where: { id },
+    });
+
+    await recordActivity({
+      req,
+      actor: toAuditActor(auth.session),
+      action: "product.deleted",
+      category: "product",
+      entityType: "Product",
+      entityId: existing.id,
+      entityLabel: existing.title,
+      status: "warning",
+      summary: `${auth.session.name} deleted product "${existing.title}".`,
+      metadata: {
+        title: existing.title,
+        category: existing.category,
+        price: existing.price,
+      },
+      notification: {
+        type: "warning",
+        title: "Product Deleted",
+        message: `"${existing.title}" was deleted by ${auth.session.name}.`,
+        href: "/admin/products",
+        requiredPermission: PERMISSIONS.PRODUCTS_READ,
+      },
     });
 
     return NextResponse.json({ success: true, message: "Product deleted." });
