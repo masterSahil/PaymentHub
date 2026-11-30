@@ -11,6 +11,7 @@ import {
   getInputClassName,
 } from "@/components/ui/FormField";
 import PasswordInput from "@/components/ui/PasswordInput";
+import CopyButton from "@/components/ui/CopyButton";
 import { buildErrorPageUrl, getErrorMessage } from "@/lib/utils";
 
 interface AccountProfileFormProps {
@@ -165,12 +166,19 @@ export default function AccountProfileForm({
       >
         <div className={identityGridClass}>
           <FormField label="Email Address (Account Identifier)">
-            <input
-              type="text"
-              disabled
-              value={email}
-              className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-500 cursor-not-allowed"
-            />
+            <div className="relative">
+              <input
+                type="text"
+                disabled
+                value={email}
+                className="w-full pl-3.5 pr-10 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-500 cursor-not-allowed"
+              />
+              {email && (
+                <div className="absolute right-2 top-1/2 -translate-y-1/2">
+                  <CopyButton value={email} label="Email address" />
+                </div>
+              )}
+            </div>
           </FormField>
 
           <FormField

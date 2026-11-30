@@ -45,13 +45,7 @@ export function buildCsvContent<T>(
   return `\uFEFF${[headerLine, ...dataLines].join("\r\n")}`;
 }
 
-/** Triggers a browser CSV file download with a dated filename. */
-export function downloadCsvFile<T>(
-  filenamePrefix: string,
-  rows: readonly T[],
-  columns: readonly CsvColumn<T>[]
-): void {
-  const csvContent = buildCsvContent(rows, columns);
+function triggerCsvDownload(filenamePrefix: string, csvContent: string): void {
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
 
@@ -65,6 +59,26 @@ export function downloadCsvFile<T>(
   document.body.removeChild(anchor);
 
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Triggers a browser CSV file download with a dated filename. */
+export function downloadCsvFile<T>(
+  filenamePrefix: string,
+  rows: readonly T[],
+  columns: readonly CsvColumn<T>[]
+): void {
+  const csvContent = buildCsvContent(rows, columns);
+  triggerCsvDownload(filenamePrefix, csvContent);
+}
+
+/** Triggers a browser CSV file download from raw matrix rows (useful for multi-section reports). */
+export function downloadRawCsvRows(
+  filenamePrefix: string,
+  rows: readonly (readonly CsvCellValue[])[]
+): void {
+  const lines = rows.map((row) => row.map((cell) => formatCsvCell(cell)).join(","));
+  const csvContent = `\uFEFF${lines.join("\r\n")}`;
+  triggerCsvDownload(filenamePrefix, csvContent);
 }
 
 /**

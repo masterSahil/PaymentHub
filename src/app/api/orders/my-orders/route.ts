@@ -1,11 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import {
   buildPaginationResult,
+  parseDateRangeFilter,
   parsePaginationParams,
+  parseSortKey,
+  parseSortOrder,
 } from "@/lib/api-utils";
 import { getErrorMessage } from "@/lib/utils";
+
+type MyOrderSortKey = "invoiceNumber" | "amount" | "status" | "createdAt";
+
+const MY_ORDER_SORT_KEYS = new Set<MyOrderSortKey>([
+  "invoiceNumber",
+  "amount",
+  "status",
+  "createdAt",
+]);
 
 export async function GET(req: NextRequest) {
   try {
@@ -14,13 +27,18 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { page, limit } = parsePaginationParams(req.nextUrl.searchParams);
+    const sp = req.nextUrl.searchParams;
+    const { page, limit } = parsePaginationParams(sp);
+    const sortBy = parseSortKey(sp.get("sortBy"), MY_ORDER_SORT_KEYS, "createdAt");
+    const sortOrder = parseSortOrder(sp.get("sortOrder"));
+    const dateFilter = parseDateRangeFilter(sp);
 
-    const where = {
+    const where: Prisma.OrderWhereInput = {
       OR: [
         { userId: session.userId },
         { user: { path: ["userId"], equals: session.userId } },
       ],
+      ...(dateFilter ? { createdAt: dateFilter } : {}),
     };
 
     const totalCount = await prisma.order.count({ where });
@@ -33,7 +51,7 @@ export async function GET(req: NextRequest) {
           orderBy: { createdAt: "desc" },
         },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ [sortBy]: sortOrder }, { id: "desc" }],
       skip: pagination.skip,
       take: pagination.take,
     });

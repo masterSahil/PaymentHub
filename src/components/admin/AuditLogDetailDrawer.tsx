@@ -11,6 +11,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
+import CopyButton from "@/components/ui/CopyButton";
 import {
   AUDIT_CATEGORY_BADGE_CLASS,
   AUDIT_STATUS_BADGE_CLASS,
@@ -44,6 +45,17 @@ export default function AuditLogDetailDrawer({
       subtitle={actionInfo ? actionInfo.title : ""}
       icon={<ScrollText className="w-4 h-4" />}
       maxWidth="lg"
+      footer={
+        <div className="flex items-center justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 cursor-pointer transition-colors"
+          >
+            Close
+          </button>
+        </div>
+      }
     >
       {log && actionInfo && (
         <div className="p-6 space-y-5 text-sm">
@@ -90,8 +102,11 @@ export default function AuditLogDetailDrawer({
                 {formatAuditRoleLabel(log.actorRole)}
               </div>
               {log.actorEmail && (
-                <div className="text-xs text-slate-500 truncate">
-                  {log.actorEmail}
+                <div className="inline-flex items-center gap-1 max-w-full">
+                  <span className="text-xs text-slate-500 truncate">
+                    {log.actorEmail}
+                  </span>
+                  <CopyButton value={log.actorEmail} label="Email address" />
                 </div>
               )}
             </div>

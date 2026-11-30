@@ -20,19 +20,79 @@ export function parsePositiveInt(raw: string | null, fallback: number): number {
   return Number.isFinite(n) && n >= 1 ? n : fallback;
 }
 
+export type DateRangePreset = "all" | "last_week" | "last_month" | "custom";
+
+export interface DateRangeValue {
+  preset: DateRangePreset;
+  startDate: string;
+  endDate: string;
+}
+
+export function parseDateRangeFromParams(
+  searchParams: URLSearchParams,
+  prefix = ""
+): DateRangeValue {
+  const rangeKey = prefix ? `${prefix}DateRange` : "dateRange";
+  const startKey = prefix ? `${prefix}StartDate` : "startDate";
+  const endKey = prefix ? `${prefix}EndDate` : "endDate";
+
+  const rawPreset = (searchParams.get(rangeKey) || "all").toLowerCase();
+  const startDate = (searchParams.get(startKey) || "").trim();
+  const endDate = (searchParams.get(endKey) || "").trim();
+
+  if (
+    rawPreset === "last_week" ||
+    rawPreset === "last_month" ||
+    rawPreset === "custom"
+  ) {
+    if (rawPreset === "custom" && !startDate && !endDate) {
+      return { preset: "all", startDate: "", endDate: "" };
+    }
+    return {
+      preset: rawPreset,
+      startDate: rawPreset === "custom" ? startDate : "",
+      endDate: rawPreset === "custom" ? endDate || startDate : "",
+    };
+  }
+  return { preset: "all", startDate: "", endDate: "" };
+}
+
+export function appendDateRangeParams(
+  params: URLSearchParams,
+  dateRange: DateRangeValue,
+  prefix = ""
+): void {
+  if (dateRange.preset === "all") return;
+  const rangeKey = prefix ? `${prefix}DateRange` : "dateRange";
+  const startKey = prefix ? `${prefix}StartDate` : "startDate";
+  const endKey = prefix ? `${prefix}EndDate` : "endDate";
+
+  params.set(rangeKey, dateRange.preset);
+  if (dateRange.preset === "custom" && dateRange.startDate) {
+    params.set(startKey, dateRange.startDate);
+    if (dateRange.endDate) {
+      params.set(endKey, dateRange.endDate);
+    }
+  }
+  if (typeof window !== "undefined") {
+    params.set("tzOffset", String(new Date().getTimezoneOffset()));
+  }
+}
+
 interface UseTableControlsOptions {
   initialPage?: number;
   initialLimit?: number;
   initialSearch?: string;
   initialSortBy?: string;
   initialSortDesc?: boolean;
+  initialDateRange?: DateRangeValue;
   defaultSortBy?: string;
   emptySortingWhenDefault?: boolean;
   debounceMs?: number;
 }
 
 /**
- * Reusable table query state (pagination, debounced search, sorting, loading)
+ * Reusable table query state (pagination, debounced search, sorting, date filter, loading)
  * without coupling directly to URL routing so multi-table pages can share it too.
  */
 export function useTableControls({
@@ -41,6 +101,7 @@ export function useTableControls({
   initialSearch = "",
   initialSortBy = "createdAt",
   initialSortDesc = true,
+  initialDateRange = { preset: "all", startDate: "", endDate: "" },
   defaultSortBy = "createdAt",
   emptySortingWhenDefault = false,
   debounceMs = 300,
@@ -49,6 +110,7 @@ export function useTableControls({
   const [limit, setLimit] = useState(initialLimit);
   const [search, setSearch] = useState(initialSearch);
   const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
+  const [dateRange, setDateRange] = useState<DateRangeValue>(initialDateRange);
   const [sorting, setSorting] = useState<SortingState>(
     emptySortingWhenDefault &&
       initialSortBy === defaultSortBy &&
@@ -99,6 +161,12 @@ export function useTableControls({
     setLimit(nextLimit);
   }, []);
 
+  const onDateRangeChange = useCallback((next: DateRangeValue) => {
+    setLoading(true);
+    setPage(1);
+    setDateRange(next);
+  }, []);
+
   const applyPagination = useCallback(
     (next: TablePaginationState, syncPageState = true) => {
       setPagination(next);
@@ -117,6 +185,9 @@ export function useTableControls({
     search,
     setSearch,
     debouncedSearch,
+    dateRange,
+    setDateRange,
+    onDateRangeChange,
     sorting,
     setSorting,
     sortBy,
@@ -163,6 +234,7 @@ export function useAdminTableState({
     ? rawSortBy
     : defaultSortBy;
   const initialSortDesc = searchParams.get("sortOrder") !== "asc";
+  const initialDateRange = parseDateRangeFromParams(searchParams);
 
   const controls = useTableControls({
     initialPage,
@@ -170,6 +242,7 @@ export function useAdminTableState({
     initialSearch,
     initialSortBy,
     initialSortDesc,
+    initialDateRange,
     defaultSortBy,
   });
 
@@ -186,6 +259,18 @@ export function useAdminTableState({
     }
     if (controls.debouncedSearch) {
       next.set("search", controls.debouncedSearch);
+    }
+    if (controls.dateRange.preset !== "all") {
+      next.set("dateRange", controls.dateRange.preset);
+      if (
+        controls.dateRange.preset === "custom" &&
+        controls.dateRange.startDate
+      ) {
+        next.set("startDate", controls.dateRange.startDate);
+        if (controls.dateRange.endDate) {
+          next.set("endDate", controls.dateRange.endDate);
+        }
+      }
     }
     const parsedExtra = JSON.parse(extraParamsKey) as Record<string, string>;
     for (const [key, value] of Object.entries(parsedExtra)) {
@@ -206,6 +291,7 @@ export function useAdminTableState({
     controls.page,
     controls.limit,
     controls.debouncedSearch,
+    controls.dateRange,
     controls.sortBy,
     controls.sortOrder,
     defaultLimit,

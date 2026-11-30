@@ -53,6 +53,7 @@ interface AdminDataTableProps<TData> {
   sorting?: SortingState;
   onSortingChange?: (sorting: SortingState) => void;
   getRowId?: (row: TData, index: number) => string;
+  onRowClick?: (row: TData) => void;
 }
 
 function getAlignClass(align?: "left" | "center" | "right") {
@@ -116,6 +117,7 @@ export default function AdminDataTable<TData>({
   sorting: controlledSorting,
   onSortingChange,
   getRowId,
+  onRowClick,
 }: AdminDataTableProps<TData>) {
   const [internalSorting, setInternalSorting] =
     useState<SortingState>(initialSorting);
@@ -261,7 +263,29 @@ export default function AdminDataTable<TData>({
                 {table.getRowModel().rows.map((row) => (
                   <tr
                     key={row.id}
-                    className="hover:bg-slate-50/80 transition-colors"
+                    onClick={
+                      onRowClick
+                        ? (e) => {
+                            const target = e.target as HTMLElement | null;
+                            if (!target || !e.currentTarget.contains(target)) {
+                              return;
+                            }
+                            if (
+                              target.closest(
+                                'button, a, input, label, select, textarea, [role="button"], [role="menu"], [role="menuitem"], [data-no-row-click="true"]'
+                              )
+                            ) {
+                              return;
+                            }
+                            onRowClick(row.original);
+                          }
+                        : undefined
+                    }
+                    className={`transition-colors ${
+                      onRowClick
+                        ? "hover:bg-blue-50/40 cursor-pointer"
+                        : "hover:bg-slate-50/80"
+                    }`}
                   >
                     {row.getVisibleCells().map((cell) => {
                       const meta = cell.column.columnDef.meta as

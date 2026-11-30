@@ -3,7 +3,7 @@
 import React, { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ShoppingBag, User as UserIcon } from "lucide-react";
+import { ShoppingBag, ShieldCheck, User as UserIcon } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 import { isAdminPortalUser } from "@/lib/permissions";
@@ -84,23 +84,34 @@ export default function Navbar() {
 
           {/* User profile / Login */}
           {user ? (
-            <div className="flex items-center gap-2.5 pl-2.5 border-l border-slate-200">
-              {isAdmin && (
+            isAdmin ? (
+              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-slate-50/90 border border-slate-200/90 shadow-2xs">
                 <Link
                   href="/admin"
-                  className="px-3 py-1.5 text-sm font-semibold text-blue-600 bg-blue-50 rounded-xl hover:bg-blue-100 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 text-xs sm:text-sm font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-full transition-colors"
                 >
-                  Admin
+                  <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Admin</span>
                 </Link>
-              )}
+                <Link
+                  href="/admin/settings"
+                  className="w-7 h-7 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center hover:bg-blue-700 transition-colors shrink-0"
+                  title={`${user.name} (Profile & Settings)`}
+                  aria-label={`${user.name} Profile`}
+                >
+                  {user.name.charAt(0).toUpperCase()}
+                </Link>
+              </div>
+            ) : (
               <Link
-                href={isAdmin ? "/admin/settings" : "/profile"}
+                href="/profile"
                 className="w-9 h-9 rounded-full bg-slate-100 text-slate-700 font-bold text-sm flex items-center justify-center hover:bg-blue-50 hover:text-blue-600 transition-colors border border-slate-200"
                 title={user.name}
+                aria-label={`${user.name} Profile`}
               >
                 {user.name.charAt(0).toUpperCase()}
               </Link>
-            </div>
+            )
           ) : (
             <Link
               href="/login"

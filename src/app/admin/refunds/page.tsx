@@ -13,6 +13,7 @@ import {
   Zap,
   FileText,
   ExternalLink,
+  Eye,
 } from "lucide-react";
 import { StatCardsSkeleton } from "@/components/Skeletons";
 import AdminStatCard from "@/components/ui/AdminStatCard";
@@ -20,16 +21,23 @@ import AdminDataTable, { type AdminColumnMeta } from "@/components/ui/AdminDataT
 import SearchInput from "@/components/ui/SearchInput";
 import FilterSelect from "@/components/ui/FilterSelect";
 import ActionMenu from "@/components/ui/ActionMenu";
+import CopyButton from "@/components/ui/CopyButton";
+import DateRangeFilter from "@/components/ui/DateRangeFilter";
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
 import { RefundStatusBadge } from "@/components/ui/StatusBadge";
 import ExportCsvButton from "@/components/ui/ExportCsvButton";
+import RefundDetailDrawer from "@/components/admin/RefundDetailDrawer";
 import {
   OrderRefundBalanceSummary,
   RefundSpeedSelector,
   validateRefundAmount,
 } from "@/components/RefundFormControls";
-import { useAdminTableState } from "@/hooks/useAdminTableState";
+import {
+  appendDateRangeParams,
+  type DateRangeValue,
+  useAdminTableState,
+} from "@/hooks/useAdminTableState";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { downloadCsvFile } from "@/lib/csv";
@@ -37,7 +45,7 @@ import {
   computeClientRefundSummary,
   getRefundStatusMeta,
 } from "@/lib/refund-status";
-import { formatINR, formatShortDate, getErrorMessage } from "@/lib/utils";
+import { formatDate, formatDateParts, formatINR, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +72,8 @@ interface AdminRefundItem {
     refundedAmount: number;
     status: string;
     razorpayPaymentId?: string | null;
-    user?: { name?: string; email?: string };
+    paymentDetails?: { contact?: string; email?: string } | null;
+    user?: { name?: string; email?: string; phone?: string };
     product?: { title?: string };
     refunds?: Array<{ amount: number; status: string }>;
   };
@@ -103,6 +112,7 @@ async function fetchAdminRefundsData(
   search: string,
   sortBy: string,
   sortOrder: "asc" | "desc",
+  dateRange: DateRangeValue,
   all = false
 ) {
   const params = new URLSearchParams({
@@ -119,6 +129,7 @@ async function fetchAdminRefundsData(
   if (search) {
     params.set("search", search);
   }
+  appendDateRangeParams(params, dateRange);
   const res = await fetch(`/api/admin/refunds?${params.toString()}`, {
     cache: "no-store",
   });
@@ -150,6 +161,8 @@ function AdminRefundsContent() {
     search,
     setSearch,
     debouncedSearch,
+    dateRange,
+    onDateRangeChange,
     sorting,
     sortBy,
     sortOrder,
@@ -175,6 +188,7 @@ function AdminRefundsContent() {
   });
   const [summaryLoaded, setSummaryLoaded] = useState(false);
 
+  const [detailRefund, setDetailRefund] = useState<AdminRefundItem | null>(null);
   const [reviewItem, setReviewItem] = useState<AdminRefundItem | null>(null);
   const [action, setAction] = useState<"approve" | "reject">("approve");
   const [approveAmount, setApproveAmount] = useState("");
@@ -201,7 +215,8 @@ function AdminRefundsContent() {
         limit,
         debouncedSearch,
         sortBy,
-        sortOrder
+        sortOrder,
+        dateRange
       );
       if (Array.isArray(data.refunds)) setRefunds(data.refunds);
       if (data.pagination) applyPagination(data.pagination);
@@ -222,6 +237,7 @@ function AdminRefundsContent() {
     page,
     limit,
     debouncedSearch,
+    dateRange,
     sortBy,
     sortOrder,
     applyPagination,
@@ -236,7 +252,8 @@ function AdminRefundsContent() {
       limit,
       debouncedSearch,
       sortBy,
-      sortOrder
+      sortOrder,
+      dateRange
     )
       .then((data) => {
         if (cancelled) return;
@@ -268,6 +285,7 @@ function AdminRefundsContent() {
     page,
     limit,
     debouncedSearch,
+    dateRange,
     sortBy,
     sortOrder,
     applyPagination,
@@ -364,14 +382,19 @@ function AdminRefundsContent() {
         header: "Order",
         cell: ({ row }) => {
           const item = row.original;
+          const inv = item.order?.invoiceNumber || "";
           return (
             <div>
-              <Link
-                href={`/orders/${item.orderId}/receipt`}
-                className="font-bold text-blue-600 hover:underline"
-              >
-                {item.order?.invoiceNumber || item.orderId}
-              </Link>
+              <div className="inline-flex items-center gap-1">
+                <Link
+                  href={`/orders/${item.orderId}/receipt`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="font-bold text-blue-600 hover:underline"
+                >
+                  {inv || item.orderId}
+                </Link>
+                {inv && <CopyButton value={inv} label="Invoice number" />}
+              </div>
               <div className="text-xs text-slate-400 mt-0.5">
                 Order Total: {formatINR(Number(item.order?.amount || 0))}
               </div>
@@ -385,14 +408,18 @@ function AdminRefundsContent() {
         header: "Customer",
         cell: ({ row }) => {
           const item = row.original;
+          const email = item.order?.paymentDetails?.email || item.order?.user?.email || "";
           return (
             <div>
               <div className="font-semibold text-slate-800">
                 {item.order?.user?.name || "Customer"}
               </div>
-              <div className="text-xs text-slate-400">
-                {item.order?.user?.email || ""}
-              </div>
+              {email && (
+                <div className="inline-flex items-center gap-1 max-w-[190px]">
+                  <span className="text-xs text-slate-400 truncate">{email}</span>
+                  <CopyButton value={email} label="Email address" />
+                </div>
+              )}
             </div>
           );
         },
@@ -404,13 +431,8 @@ function AdminRefundsContent() {
         cell: ({ row }) => {
           const item = row.original;
           return (
-            <div>
-              <div className="font-bold text-slate-900 tabular-nums">
-                {formatINR(Number(item.amount))}
-              </div>
-              <div className="text-xs text-slate-400 mt-0.5">
-                {formatShortDate(item.createdAt, "en-IN")}
-              </div>
+            <div className="font-bold text-slate-900 tabular-nums">
+              {formatINR(Number(item.amount))}
             </div>
           );
         },
@@ -473,6 +495,22 @@ function AdminRefundsContent() {
         cell: ({ row }) => <RefundStatusBadge status={row.original.status} />,
       },
       {
+        accessorKey: "createdAt",
+        id: "createdAt",
+        header: "Date & Time",
+        cell: ({ row }) => {
+          const parts = formatDateParts(row.original.createdAt);
+          return (
+            <div className="whitespace-nowrap">
+              <div className="text-slate-700 font-medium">{parts.date}</div>
+              {parts.time && (
+                <div className="text-xs text-slate-400">{parts.time}</div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
         id: "actions",
         header: "Action",
         enableSorting: false,
@@ -487,6 +525,11 @@ function AdminRefundsContent() {
             <ActionMenu
               ariaLabel={`Actions for refund ${item.order?.invoiceNumber || item.id}`}
               items={[
+                {
+                  label: "View Details",
+                  onClick: () => setDetailRefund(item),
+                  icon: <Eye className="w-3.5 h-3.5 text-slate-500" />,
+                },
                 {
                   label: "Review Appeal",
                   onClick: () => openReviewDrawer(item),
@@ -516,13 +559,13 @@ function AdminRefundsContent() {
       debouncedSearch,
       sortBy,
       sortOrder,
+      dateRange,
       true
     );
     const rows: AdminRefundItem[] = Array.isArray(data.refunds)
       ? data.refunds
       : [];
     downloadCsvFile("refunds", rows, [
-      { header: "Refund ID", accessor: (row) => row.id },
       {
         header: "Invoice Number",
         accessor: (row) => row.order?.invoiceNumber || row.orderId,
@@ -560,11 +603,11 @@ function AdminRefundsContent() {
       },
       { header: "RRN", accessor: (row) => row.rrn || "" },
       {
-        header: "Created Date",
-        accessor: (row) => formatShortDate(row.createdAt, "en-IN"),
+        header: "Requested At",
+        accessor: (row) => formatDate(row.createdAt),
       },
     ]);
-  }, [statusFilter, page, limit, debouncedSearch, sortBy, sortOrder]);
+  }, [statusFilter, page, limit, debouncedSearch, sortBy, sortOrder, dateRange]);
 
   return (
     <div className="space-y-6 w-full">
@@ -650,10 +693,11 @@ function AdminRefundsContent() {
         getRowId={(row) => row.id}
         loading={loading}
         skeletonRows={6}
-        skeletonCols={7}
+        skeletonCols={8}
         manualSorting
         sorting={sorting}
         onSortingChange={onSortingChange}
+        onRowClick={(row) => setDetailRefund(row)}
         toolbar={
           <div className="flex flex-wrap items-center gap-2.5">
             <SearchInput
@@ -677,6 +721,12 @@ function AdminRefundsContent() {
                 label: tab.key === "all" ? "All Statuses" : tab.label,
               }))}
             />
+
+            <DateRangeFilter
+              ariaLabel="Filter refunds by date"
+              value={dateRange}
+              onChange={onDateRangeChange}
+            />
           </div>
         }
         pagination={{
@@ -693,6 +743,13 @@ function AdminRefundsContent() {
         emptyDescription="There are no refund requests matching your current search or filter."
       />
 
+      {/* Refund Details Slide-Over Drawer */}
+      <RefundDetailDrawer
+        refund={detailRefund}
+        onClose={() => setDetailRefund(null)}
+        onReview={(item) => openReviewDrawer(item as AdminRefundItem)}
+      />
+
       {/* Right Slide-Over Drawer for Reviewing Customer Appeal */}
       <SlideOverDrawer
         isOpen={Boolean(reviewItem)}
@@ -701,9 +758,40 @@ function AdminRefundsContent() {
         subtitle={reviewItem?.order?.invoiceNumber || reviewItem?.orderId}
         icon={<RotateCcw className="w-4 h-4" />}
         disabledClose={submitting}
+        footer={
+          reviewItem ? (
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setReviewItem(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 cursor-pointer disabled:opacity-50 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="review-refund-form"
+                disabled={submitting}
+                className={`px-4 py-2 rounded-xl text-sm font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer transition-colors ${
+                  action === "reject"
+                    ? "bg-rose-600 hover:bg-rose-700"
+                    : "bg-emerald-600 hover:bg-emerald-700"
+                }`}
+              >
+                {submitting
+                  ? "Processing..."
+                  : action === "reject"
+                  ? "Confirm Rejection"
+                  : "Approve & Send Refund"}
+              </button>
+            </div>
+          ) : undefined
+        }
       >
         {reviewItem && (
           <form
+            id="review-refund-form"
             noValidate
             onSubmit={handleResolve}
             className="p-6 space-y-5 text-sm"
@@ -821,32 +909,6 @@ function AdminRefundsContent() {
             </FormField>
 
             {drawerError && <FormAlert message={drawerError} />}
-
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => setReviewItem(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50 cursor-pointer disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting}
-                className={`px-4 py-2 rounded-xl text-white font-semibold shadow-xs disabled:opacity-50 cursor-pointer ${
-                  action === "reject"
-                    ? "bg-rose-600 hover:bg-rose-700"
-                    : "bg-emerald-600 hover:bg-emerald-700"
-                }`}
-              >
-                {submitting
-                  ? "Processing..."
-                  : action === "reject"
-                  ? "Confirm Rejection"
-                  : "Approve & Send Refund"}
-              </button>
-            </div>
           </form>
         )}
       </SlideOverDrawer>

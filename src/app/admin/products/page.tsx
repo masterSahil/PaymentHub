@@ -10,6 +10,7 @@ import AdminDataTable, {
 } from "@/components/ui/AdminDataTable";
 import ActionMenu from "@/components/ui/ActionMenu";
 import Checkbox from "@/components/ui/Checkbox";
+import DateRangeFilter from "@/components/ui/DateRangeFilter";
 import SearchInput from "@/components/ui/SearchInput";
 import FilterSelect from "@/components/ui/FilterSelect";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
@@ -19,14 +20,21 @@ import ExportCsvButton from "@/components/ui/ExportCsvButton";
 import ProductFormDrawer, {
   type AdminProductRow,
 } from "@/components/admin/ProductFormDrawer";
+import ProductDetailDrawer, {
+  type ProductDetailItem,
+} from "@/components/admin/ProductDetailDrawer";
 import ProductPreviewDrawer from "@/components/admin/ProductPreviewDrawer";
-import { useAdminTableState } from "@/hooks/useAdminTableState";
+import {
+  appendDateRangeParams,
+  type DateRangeValue,
+  useAdminTableState,
+} from "@/hooks/useAdminTableState";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { PRODUCT_CATEGORIES } from "@/lib/constants";
 import { downloadCsvFile } from "@/lib/csv";
 import { extractProductGalleryImages } from "@/lib/product-images";
-import { formatINR, formatShortDate, getErrorMessage } from "@/lib/utils";
+import { formatDate, formatDateParts, formatINR, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +54,7 @@ async function fetchAdminProductsData(
   category: string,
   sortBy: string,
   sortOrder: "asc" | "desc",
+  dateRange: DateRangeValue,
   all = false
 ) {
   const params = new URLSearchParams({
@@ -60,6 +69,7 @@ async function fetchAdminProductsData(
   }
   if (search) params.set("search", search);
   if (category && category !== "All") params.set("category", category);
+  appendDateRangeParams(params, dateRange);
 
   const res = await fetch(`/api/products?${params.toString()}`, {
     cache: "no-store",
@@ -92,6 +102,8 @@ function AdminProductsContent() {
     search,
     setSearch,
     debouncedSearch,
+    dateRange,
+    onDateRangeChange,
     sorting,
     sortBy,
     sortOrder,
@@ -118,6 +130,9 @@ function AdminProductsContent() {
   const [previewProduct, setPreviewProduct] = useState<AdminProductRow | null>(
     null
   );
+  const [detailProduct, setDetailProduct] = useState<ProductDetailItem | null>(
+    null
+  );
 
   // Selection & bulk/single delete confirmation state
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -141,7 +156,8 @@ function AdminProductsContent() {
         debouncedSearch,
         categoryFilter,
         sortBy,
-        sortOrder
+        sortOrder,
+        dateRange
       );
       if (Array.isArray(data.products)) setProducts(data.products);
       if (data.pagination) applyPagination(data.pagination);
@@ -160,6 +176,7 @@ function AdminProductsContent() {
     categoryFilter,
     sortBy,
     sortOrder,
+    dateRange,
     applyPagination,
     setLoading,
   ]);
@@ -172,7 +189,8 @@ function AdminProductsContent() {
       debouncedSearch,
       categoryFilter,
       sortBy,
-      sortOrder
+      sortOrder,
+      dateRange
     )
       .then((data) => {
         if (cancelled) return;
@@ -203,6 +221,7 @@ function AdminProductsContent() {
     categoryFilter,
     sortBy,
     sortOrder,
+    dateRange,
     applyPagination,
     setLoading,
   ]);
@@ -433,16 +452,23 @@ function AdminProductsContent() {
         id: "createdAt",
         header: "Added",
         meta: {
-          thClassName: "w-36 !px-5 whitespace-nowrap",
-          tdClassName: "w-36 !px-5 whitespace-nowrap",
+          thClassName: "w-40 !px-5 whitespace-nowrap",
+          tdClassName: "w-40 !px-5 whitespace-nowrap",
         } satisfies AdminColumnMeta,
-        cell: ({ row }) => (
-          <span className="text-slate-500 whitespace-nowrap">
-            {row.original.createdAt
-              ? formatShortDate(row.original.createdAt, "en-US")
-              : "—"}
-          </span>
-        ),
+        cell: ({ row }) => {
+          if (!row.original.createdAt) {
+            return <span className="text-slate-400">—</span>;
+          }
+          const parts = formatDateParts(row.original.createdAt);
+          return (
+            <div className="whitespace-nowrap">
+              <div className="text-slate-700 font-medium">{parts.date}</div>
+              {parts.time && (
+                <div className="text-xs text-slate-400">{parts.time}</div>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: "actions",
@@ -459,6 +485,11 @@ function AdminProductsContent() {
             <ActionMenu
               ariaLabel={`Actions for ${product.title}`}
               items={[
+                {
+                  label: "View Details",
+                  onClick: () => setDetailProduct(product),
+                  icon: <Package className="w-3.5 h-3.5 text-slate-500" />,
+                },
                 {
                   label: "Preview Card",
                   onClick: () => setPreviewProduct(product),
@@ -507,13 +538,13 @@ function AdminProductsContent() {
       categoryFilter,
       sortBy,
       sortOrder,
+      dateRange,
       true
     );
     const rows: AdminProductRow[] = Array.isArray(data.products)
       ? data.products
       : [];
     downloadCsvFile("products", rows, [
-      { header: "Product ID", accessor: (row) => row.id || row._id || "" },
       { header: "Title", accessor: (row) => row.title },
       { header: "Category", accessor: (row) => row.category },
       {
@@ -532,12 +563,12 @@ function AdminProductsContent() {
       },
       { header: "Description", accessor: (row) => row.description },
       {
-        header: "Added Date",
+        header: "Added Date & Time",
         accessor: (row) =>
-          row.createdAt ? formatShortDate(row.createdAt, "en-US") : "",
+          row.createdAt ? formatDate(row.createdAt) : "",
       },
     ]);
-  }, [page, limit, debouncedSearch, categoryFilter, sortBy, sortOrder]);
+  }, [page, limit, debouncedSearch, categoryFilter, sortBy, sortOrder, dateRange]);
 
   return (
     <div className="space-y-6 w-full">
@@ -589,6 +620,7 @@ function AdminProductsContent() {
         manualSorting
         sorting={sorting}
         onSortingChange={onSortingChange}
+        onRowClick={(row) => setDetailProduct(row)}
         toolbar={
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -613,6 +645,12 @@ function AdminProductsContent() {
                   value: cat,
                   label: cat === "All" ? "All Categories" : cat,
                 }))}
+              />
+
+              <DateRangeFilter
+                ariaLabel="Filter products by date added"
+                value={dateRange}
+                onChange={onDateRangeChange}
               />
             </div>
 
@@ -674,6 +712,14 @@ function AdminProductsContent() {
           setEditingProduct(null);
         }}
         onSaved={handleSavedProducts}
+      />
+
+      {/* Product Details Drawer */}
+      <ProductDetailDrawer
+        product={detailProduct}
+        onClose={() => setDetailProduct(null)}
+        onPreview={(prod) => setPreviewProduct(prod as AdminProductRow)}
+        onEdit={(prod) => openEditDrawer(prod as AdminProductRow)}
       />
 
       {/* Storefront Product Card Preview Drawer */}

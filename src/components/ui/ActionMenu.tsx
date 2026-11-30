@@ -72,7 +72,8 @@ export default function ActionMenu({
 
   if (visibleItems.length === 0) return null;
 
-  const handleToggle = () => {
+  const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
     if (open) {
       setOpen(false);
       return;
@@ -95,7 +96,11 @@ export default function ActionMenu({
   };
 
   return (
-    <div className="inline-flex justify-end">
+    <div
+      className="inline-flex justify-end"
+      data-no-row-click="true"
+      onClick={(e) => e.stopPropagation()}
+    >
       <button
         ref={triggerRef}
         type="button"

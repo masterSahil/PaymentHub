@@ -26,6 +26,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import NotificationBell from "@/components/admin/NotificationBell";
+import CopyButton from "@/components/ui/CopyButton";
 import {
   ALL_ADMIN_PERMISSIONS,
   hasPermission,
@@ -363,8 +364,13 @@ export default function AdminTopbar({
                       <div className="font-bold text-slate-900 truncate">
                         {adminName}
                       </div>
-                      <div className="text-xs text-slate-500 truncate">
-                        {adminEmail}
+                      <div className="inline-flex items-center gap-1 max-w-full">
+                        <span className="text-xs text-slate-500 truncate">
+                          {adminEmail}
+                        </span>
+                        {adminEmail && (
+                          <CopyButton value={adminEmail} label="Email address" />
+                        )}
                       </div>
                       <div className="mt-1.5">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/80 text-xs font-bold uppercase tracking-wider">

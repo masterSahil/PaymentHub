@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   buildPaginationResult,
+  parseDateRangeFilter,
   parsePaginationParams,
   parseSortKey,
   parseSortOrder,
@@ -64,28 +65,36 @@ export async function GET(req: NextRequest) {
       "createdAt"
     );
     const sortOrder = parseSortOrder(searchParams.get("sortOrder"));
+    const dateFilter = parseDateRangeFilter(searchParams);
 
     const normalizedStatusSearch = search.toLowerCase().replace(/\s+/g, "_");
     const numericSearch = Number(search);
     const hasNumericSearch =
       search.length > 0 && Number.isFinite(numericSearch) && numericSearch > 0;
 
-    const where: Prisma.OrderWhereInput = search
-      ? {
-          OR: [
-            { invoiceNumber: { contains: search, mode: "insensitive" } },
-            { razorpayOrderId: { contains: search, mode: "insensitive" } },
-            { razorpayPaymentId: { contains: search, mode: "insensitive" } },
-            { status: { contains: normalizedStatusSearch, mode: "insensitive" } },
-            { userRef: { is: { name: { contains: search, mode: "insensitive" } } } },
-            { userRef: { is: { email: { contains: search, mode: "insensitive" } } } },
-            { user: { path: ["name"], string_contains: search, mode: "insensitive" } },
-            { user: { path: ["email"], string_contains: search, mode: "insensitive" } },
-            { productRef: { is: { title: { contains: search, mode: "insensitive" } } } },
-            ...(hasNumericSearch ? [{ amount: numericSearch }] : []),
-          ],
-        }
-      : {};
+    const conditions: Prisma.OrderWhereInput[] = [];
+    if (dateFilter) {
+      conditions.push({ createdAt: dateFilter });
+    }
+    if (search) {
+      conditions.push({
+        OR: [
+          { invoiceNumber: { contains: search, mode: "insensitive" } },
+          { razorpayOrderId: { contains: search, mode: "insensitive" } },
+          { razorpayPaymentId: { contains: search, mode: "insensitive" } },
+          { status: { contains: normalizedStatusSearch, mode: "insensitive" } },
+          { userRef: { is: { name: { contains: search, mode: "insensitive" } } } },
+          { userRef: { is: { email: { contains: search, mode: "insensitive" } } } },
+          { user: { path: ["name"], string_contains: search, mode: "insensitive" } },
+          { user: { path: ["email"], string_contains: search, mode: "insensitive" } },
+          { productRef: { is: { title: { contains: search, mode: "insensitive" } } } },
+          ...(hasNumericSearch ? [{ amount: numericSearch }] : []),
+        ],
+      });
+    }
+
+    const where: Prisma.OrderWhereInput =
+      conditions.length > 0 ? { AND: conditions } : {};
 
     const totalCount = await prisma.order.count({ where });
     const pagination = buildPaginationResult(page, limit, totalCount);

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -12,15 +12,29 @@ import {
   ArrowUpRight,
   Clock,
   FileText,
+  Eye,
 } from "lucide-react";
 import { StatCardsSkeleton } from "@/components/Skeletons";
 import AdminStatCard from "@/components/ui/AdminStatCard";
 import AdminDataTable, { type AdminColumnMeta } from "@/components/ui/AdminDataTable";
+import ActionMenu from "@/components/ui/ActionMenu";
+import CopyButton from "@/components/ui/CopyButton";
+import DateRangeFilter from "@/components/ui/DateRangeFilter";
+import ExportCsvButton from "@/components/ui/ExportCsvButton";
+import { FormAlert } from "@/components/ui/FormField";
+import { RefundStatusBadge } from "@/components/ui/StatusBadge";
 import PaymentActivityChart, {
   type DailyActivityPoint,
 } from "@/components/admin/PaymentActivityChart";
-import { RefundStatusBadge } from "@/components/ui/StatusBadge";
-import { formatINR, formatShortDate } from "@/lib/utils";
+import RefundDetailDrawer, {
+  type RefundDetailRecord,
+} from "@/components/admin/RefundDetailDrawer";
+import {
+  appendDateRangeParams,
+  type DateRangeValue,
+} from "@/hooks/useAdminTableState";
+import { downloadRawCsvRows, type CsvCellValue } from "@/lib/csv";
+import { formatDate, formatDateParts, formatINR } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -39,39 +53,106 @@ interface AdminStats {
   dailyActivity: DailyActivityPoint[];
 }
 
-interface PendingRefundRow {
-  id: string;
-  orderId: string;
-  amount: number;
-  status: string;
-  reason: string;
-  createdAt: string;
-  order?: {
-    id: string;
-    invoiceNumber: string;
-    amount: number;
-    user?: { name?: string; email?: string };
-    product?: { title?: string };
-  };
-}
+type PendingRefundRow = RefundDetailRecord;
 
 export default function AdminDashboardPage() {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [pendingRefunds, setPendingRefunds] = useState<PendingRefundRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dateRange, setDateRange] = useState<DateRangeValue>({
+    preset: "all",
+    startDate: "",
+    endDate: "",
+  });
+  const [selectedRefund, setSelectedRefund] = useState<PendingRefundRow | null>(
+    null
+  );
+  const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/admin/stats", { cache: "no-store" })
+    let cancelled = false;
+    const params = new URLSearchParams();
+    appendDateRangeParams(params, dateRange);
+    const qs = params.toString();
+
+    fetch(`/api/admin/stats${qs ? `?${qs}` : ""}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data) => {
+        if (cancelled) return;
         if (data.stats) setStats(data.stats);
         if (Array.isArray(data.pendingRefunds)) {
           setPendingRefunds(data.pendingRefunds);
         }
       })
       .catch((err) => console.error("[Admin Dashboard Fetch Error]", err))
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dateRange]);
+
+  const handleExportDashboard = useCallback(async () => {
+    setExportError(null);
+    const params = new URLSearchParams({ all: "true" });
+    appendDateRangeParams(params, dateRange);
+
+    const res = await fetch(`/api/admin/stats?${params.toString()}`, {
+      cache: "no-store",
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to export dashboard data.");
+    }
+
+    const s: AdminStats = data.stats ?? stats ?? {
+      totalOrders: 0,
+      totalRevenue: 0,
+      successRate: 0,
+      totalUsers: 0,
+      weeklyVolume: 0,
+      dailyActivity: [],
+    };
+    const activity: DailyActivityPoint[] = Array.isArray(s.dailyActivity)
+      ? s.dailyActivity
+      : [];
+    const refunds: PendingRefundRow[] = Array.isArray(data.pendingRefunds)
+      ? data.pendingRefunds
+      : pendingRefunds;
+
+    const rows: CsvCellValue[][] = [
+      ["Section", "Metric / Reference", "Customer / Details", "Amount / Value", "Count / Status", "Date / Period"],
+      ["Summary KPI", "Total Orders", "All recorded orders", s.totalOrders, `${s.paidOrdersCount ?? 0} captured`, "All Time"],
+      ["Summary KPI", "Total Revenue (INR)", "Net captured revenue", Number(s.totalRevenue ?? 0).toFixed(2), `${Number(s.weeklyVolume ?? 0).toFixed(2)} in last 7 days`, "All Time"],
+      ["Summary KPI", "Successful Payments", "Order settlement rate", `${s.successRate ?? 0}%`, `${s.paidOrdersCount ?? 0} of ${s.totalOrders} settled`, "All Time"],
+      ["Summary KPI", "Total Customers", "Registered accounts", Number(s.totalUsers ?? 0), `${Number(s.totalProducts ?? 0)} catalog items`, "All Time"],
+      ["Summary KPI", "Total Refunded (INR)", "Processed bank payouts", Number(s.totalRefundedAmount ?? 0).toFixed(2), `${s.refundsAccepted ?? 0} accepted / ${s.refundsPending ?? 0} pending / ${s.refundsRejected ?? 0} rejected`, "All Time"],
+      [],
+      ["7-Day Payment Activity", "Day", "Net Captured Volume (INR)", "Orders Settled", "", "Period"],
+      ...activity.map((pt) => [
+        "7-Day Activity",
+        pt.day,
+        Number(pt.amount ?? 0).toFixed(2),
+        pt.ordersCount ?? 0,
+        "",
+        pt.day,
+      ]),
+      [],
+      ["Pending Refund Requests", "Invoice Number", "Customer Name & Email", "Refund Amount (INR)", "Status", "Requested At"],
+      ...refunds.map((ref) => [
+        "Pending Refund",
+        ref.order?.invoiceNumber || ref.orderId,
+        `${ref.order?.user?.name || "Customer"}${ref.order?.user?.email ? ` (${ref.order.user.email})` : ""}`,
+        Number(ref.amount ?? 0).toFixed(2),
+        ref.status,
+        formatDate(ref.createdAt),
+      ]),
+    ];
+
+    downloadRawCsvRows("dashboard-overview", rows);
+  }, [dateRange, pendingRefunds, stats]);
 
   const refundColumns = useMemo<ColumnDef<PendingRefundRow, unknown>[]>(
     () => [
@@ -81,17 +162,17 @@ export default function AdminDashboardPage() {
         header: "Invoice",
         cell: ({ row }) => {
           const item = row.original;
+          const inv = item.order?.invoiceNumber || "";
           return (
-            <div>
+            <div className="inline-flex items-center gap-1">
               <Link
                 href={`/orders/${item.orderId}/receipt`}
+                onClick={(e) => e.stopPropagation()}
                 className="font-semibold text-slate-900 hover:text-blue-600 transition-colors"
               >
-                {item.order?.invoiceNumber || item.orderId}
+                {inv || item.orderId}
               </Link>
-              <div className="text-xs text-slate-400 mt-0.5">
-                {formatShortDate(item.createdAt, "en-IN")}
-              </div>
+              {inv && <CopyButton value={inv} label="Invoice number" />}
             </div>
           );
         },
@@ -108,8 +189,11 @@ export default function AdminDashboardPage() {
                 {user?.name || "Customer"}
               </div>
               {user?.email && (
-                <div className="text-xs text-slate-400 truncate max-w-[160px]">
-                  {user.email}
+                <div className="inline-flex items-center gap-1 max-w-[190px]">
+                  <span className="text-xs text-slate-400 truncate">
+                    {user.email}
+                  </span>
+                  <CopyButton value={user.email} label="Email address" />
                 </div>
               )}
             </div>
@@ -136,28 +220,52 @@ export default function AdminDashboardPage() {
         cell: ({ row }) => <RefundStatusBadge status={row.original.status} />,
       },
       {
+        accessorKey: "createdAt",
+        id: "createdAt",
+        header: "Date & Time",
+        cell: ({ row }) => {
+          const parts = formatDateParts(row.original.createdAt);
+          return (
+            <div className="whitespace-nowrap">
+              <div className="text-slate-700 font-medium">{parts.date}</div>
+              {parts.time && (
+                <div className="text-xs text-slate-400">{parts.time}</div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
         id: "actions",
         header: "Action",
         enableSorting: false,
         meta: { align: "right" } satisfies AdminColumnMeta,
-        cell: ({ row }) => (
-          <div className="inline-flex items-center justify-end gap-1.5">
-            <Link
-              href={`/orders/${row.original.orderId}/receipt`}
-              title="View receipt"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-            >
-              <FileText className="w-4 h-4" />
-            </Link>
-            <Link
-              href="/admin/refunds"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition-colors"
-            >
-              <span>Review</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          return (
+            <ActionMenu
+              ariaLabel={`Actions for refund ${item.order?.invoiceNumber || item.id}`}
+              items={[
+                {
+                  label: "View Details",
+                  onClick: () => setSelectedRefund(item),
+                  icon: <Eye className="w-3.5 h-3.5 text-slate-500" />,
+                },
+                {
+                  label: "View Receipt",
+                  href: `/orders/${item.orderId}/receipt`,
+                  icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
+                },
+                {
+                  label: "Review Appeal",
+                  href: "/admin/refunds",
+                  icon: <ArrowUpRight className="w-3.5 h-3.5" />,
+                  variant: "primary",
+                },
+              ]}
+            />
+          );
+        },
       },
     ],
     []
@@ -181,14 +289,32 @@ export default function AdminDashboardPage() {
   return (
     <div className="space-y-6 w-full">
       {/* Top Header */}
-      <div>
-        <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
-          Admin Dashboard
-        </h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Live overview of your store activity
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight">
+            Admin Dashboard
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Live overview of your store activity
+          </p>
+        </div>
+
+        <ExportCsvButton
+          onExport={handleExportDashboard}
+          disabled={loading}
+          label="Export CSV"
+          title="Export all dashboard metrics, 7-day activity, and pending refunds"
+          onError={(msg) => setExportError(msg)}
+        />
       </div>
+
+      {exportError && (
+        <FormAlert
+          type="error"
+          message={exportError}
+          onDismiss={() => setExportError(null)}
+        />
+      )}
 
       {/* 5 Stat Cards in 1 Row */}
       {loading ? (
@@ -258,14 +384,29 @@ export default function AdminDashboardPage() {
             getRowId={(row) => row.id}
             loading={loading}
             skeletonRows={4}
-            skeletonCols={5}
+            skeletonCols={6}
+            onRowClick={(row) => setSelectedRefund(row)}
             title="Pending Refund Requests"
             badgeCount={refundsPending}
             subtitle="Customer refund appeals awaiting review or gateway settlement"
+            headerRight={
+              <DateRangeFilter
+                ariaLabel="Filter pending refunds by date"
+                value={dateRange}
+                onChange={(next) => {
+                  setLoading(true);
+                  setDateRange(next);
+                }}
+              />
+            }
             minBodyHeightClass="min-h-[260px]"
             emptyIcon={<Clock className="w-5 h-5" />}
             emptyTitle="No pending refund requests"
-            emptyDescription="All customer refund appeals have been reviewed and settled."
+            emptyDescription={
+              dateRange.preset !== "all"
+                ? "No pending refund requests matched your selected date filter."
+                : "All customer refund appeals have been reviewed and settled."
+            }
             emptyAction={
               <Link
                 href="/admin/refunds"
@@ -304,6 +445,11 @@ export default function AdminDashboardPage() {
           />
         </div>
       </div>
+
+      <RefundDetailDrawer
+        refund={selectedRefund}
+        onClose={() => setSelectedRefund(null)}
+      />
     </div>
   );
 }

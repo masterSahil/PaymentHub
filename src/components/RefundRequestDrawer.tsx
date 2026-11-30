@@ -29,18 +29,20 @@ const QUICK_REASONS = [
 ];
 
 function RefundRequestForm({
-  onClose,
   orderId,
   orderAmount,
   alreadyRefunded,
   remainingRefundable,
   onSubmitted,
-}: Omit<RefundRequestDrawerProps, "isOpen" | "invoiceNumber">) {
+  onSubmittingChange,
+  onClose,
+}: Omit<RefundRequestDrawerProps, "isOpen" | "invoiceNumber"> & {
+  onSubmittingChange: (submitting: boolean) => void;
+}) {
   const [mode, setMode] = useState<"full" | "partial">("full");
   const [amountInput, setAmountInput] = useState(remainingRefundable.toFixed(2));
   const [speed, setSpeed] = useState<"normal" | "optimum">("normal");
   const [reason, setReason] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{
     amount?: string;
     reason?: string;
@@ -68,7 +70,7 @@ function RefundRequestForm({
     }
 
     setFieldErrors({});
-    setSubmitting(true);
+    onSubmittingChange(true);
     try {
       const parsedAmount = Number(amountInput);
       const res = await fetch(`/api/orders/${orderId}/refund-request`, {
@@ -93,12 +95,17 @@ function RefundRequestForm({
         getErrorMessage(err, "Network error while submitting refund request.")
       );
     } finally {
-      setSubmitting(false);
+      onSubmittingChange(false);
     }
   };
 
   return (
-    <form noValidate onSubmit={handleSubmit} className="p-6 space-y-5 text-sm">
+    <form
+      id="refund-request-form"
+      noValidate
+      onSubmit={handleSubmit}
+      className="p-6 space-y-5 text-sm"
+    >
       <OrderRefundBalanceSummary
         orderAmount={orderAmount}
         alreadyRefunded={alreadyRefunded}
@@ -204,24 +211,6 @@ function RefundRequestForm({
       </FormField>
 
       {submitError && <FormAlert message={submitError} />}
-
-      <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={onClose}
-          className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold hover:bg-slate-50 cursor-pointer disabled:opacity-50"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={submitting}
-          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-xs disabled:opacity-50 cursor-pointer"
-        >
-          {submitting ? "Submitting..." : "Submit Request"}
-        </button>
-      </div>
     </form>
   );
 }
@@ -236,6 +225,8 @@ export default function RefundRequestDrawer({
   remainingRefundable,
   onSubmitted,
 }: RefundRequestDrawerProps) {
+  const [submitting, setSubmitting] = useState(false);
+
   return (
     <SlideOverDrawer
       isOpen={isOpen}
@@ -243,6 +234,27 @@ export default function RefundRequestDrawer({
       title="Request Refund"
       subtitle={invoiceNumber}
       icon={<RotateCcw className="w-4 h-4" />}
+      disabledClose={submitting}
+      footer={
+        <div className="flex items-center justify-end gap-2.5">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 cursor-pointer disabled:opacity-50 transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="refund-request-form"
+            disabled={submitting}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-sm font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer transition-colors"
+          >
+            {submitting ? "Submitting..." : "Submit Request"}
+          </button>
+        </div>
+      }
     >
       <RefundRequestForm
         key={`${orderId}-${remainingRefundable}`}
@@ -252,6 +264,7 @@ export default function RefundRequestDrawer({
         alreadyRefunded={alreadyRefunded}
         remainingRefundable={remainingRefundable}
         onSubmitted={onSubmitted}
+        onSubmittingChange={setSubmitting}
       />
     </SlideOverDrawer>
   );
