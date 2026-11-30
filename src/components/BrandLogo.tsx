@@ -1,6 +1,6 @@
 import React from "react";
 
-/** Shared ApexVault geometric "A" logo mark SVG. */
+/** Shared PaymentHub geometric logo mark SVG. */
 export function BrandLogoMark({
   className = "w-5 h-5",
 }: {

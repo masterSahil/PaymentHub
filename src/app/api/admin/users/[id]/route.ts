@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireAdmin } from "@/lib/api-utils";
+import { requirePermission } from "@/lib/api-utils";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
 /** Fetch full profile, order summary, and recent orders for one customer. */
@@ -9,7 +10,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requirePermission(PERMISSIONS.USERS_READ);
     if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await context.params;

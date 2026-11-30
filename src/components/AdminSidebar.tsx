@@ -11,13 +11,22 @@ import {
   Settings,
   RotateCcw,
   RefreshCw,
+  ScrollText,
+  Bell,
   ChevronsLeft,
   ChevronsRight,
 } from "lucide-react";
 import { BrandLogoMark } from "@/components/BrandLogo";
+import { useAdminNotifications } from "@/context/AdminNotificationContext";
+import {
+  ALL_ADMIN_PERMISSIONS,
+  hasPermission,
+  PERMISSIONS,
+  type PermissionKey,
+} from "@/lib/permissions";
 
-const STORAGE_KEY = "apexvault_admin_sidebar_collapsed";
-const SIDEBAR_EVENT = "apexvault-admin-sidebar-change";
+const STORAGE_KEY = "paymenthub_admin_sidebar_collapsed";
+const SIDEBAR_EVENT = "paymenthub-admin-sidebar-change";
 
 function subscribeSidebar(callback: () => void) {
   window.addEventListener("storage", callback);
@@ -40,6 +49,8 @@ interface NavItem {
   label: string;
   href: string;
   icon: React.ComponentType<{ className?: string }>;
+  requiredPermission?: PermissionKey;
+  showUnreadBadge?: boolean;
 }
 
 interface NavSection {
@@ -54,6 +65,7 @@ const NAV_SECTIONS: NavSection[] = [
         label: "Dashboard",
         href: "/admin",
         icon: LayoutDashboard,
+        requiredPermission: PERMISSIONS.DASHBOARD_VIEW,
       },
     ],
   },
@@ -64,6 +76,7 @@ const NAV_SECTIONS: NavSection[] = [
         label: "Customers",
         href: "/admin/users",
         icon: Users,
+        requiredPermission: PERMISSIONS.USERS_READ,
       },
     ],
   },
@@ -74,6 +87,7 @@ const NAV_SECTIONS: NavSection[] = [
         label: "Products",
         href: "/admin/products",
         icon: Package,
+        requiredPermission: PERMISSIONS.PRODUCTS_READ,
       },
     ],
   },
@@ -84,38 +98,67 @@ const NAV_SECTIONS: NavSection[] = [
         label: "Orders",
         href: "/admin/orders",
         icon: Receipt,
+        requiredPermission: PERMISSIONS.ORDERS_READ,
       },
       {
         label: "Refunds",
         href: "/admin/refunds",
         icon: RotateCcw,
+        requiredPermission: PERMISSIONS.REFUNDS_READ,
       },
       {
         label: "Reconciliation",
         href: "/admin/reconciliation",
         icon: RefreshCw,
+        requiredPermission: PERMISSIONS.RECONCILIATION_READ,
       },
     ],
   },
   {
-    title: "System",
+    title: "Observability & System",
     items: [
+      {
+        label: "Notifications",
+        href: "/admin/notifications",
+        icon: Bell,
+        requiredPermission: PERMISSIONS.NOTIFICATIONS_READ,
+        showUnreadBadge: true,
+      },
+      {
+        label: "Audit Logs",
+        href: "/admin/audit-logs",
+        icon: ScrollText,
+        requiredPermission: PERMISSIONS.AUDIT_LOGS_READ,
+      },
       {
         label: "Settings",
         href: "/admin/settings",
         icon: Settings,
+        requiredPermission: PERMISSIONS.SETTINGS_READ,
       },
     ],
   },
 ];
 
-export default function AdminSidebar() {
+export default function AdminSidebar({
+  permissions = ALL_ADMIN_PERMISSIONS,
+}: {
+  permissions?: readonly PermissionKey[];
+}) {
   const pathname = usePathname();
+  const { unreadCount } = useAdminNotifications();
   const collapsed = useSyncExternalStore(
     subscribeSidebar,
     getSidebarSnapshot,
     () => false
   );
+
+  const visibleSections = NAV_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items.filter((item) =>
+      hasPermission(permissions, item.requiredPermission)
+    ),
+  })).filter((section) => section.items.length > 0);
 
   const toggleCollapsed = () => {
     try {
@@ -144,7 +187,7 @@ export default function AdminSidebar() {
               <BrandLogoMark className="w-4 h-4" />
             </div>
             <span className="text-[17px] font-bold tracking-tight text-white truncate">
-              ApexVault
+              PaymentHub
             </span>
           </Link>
         )}
@@ -173,7 +216,7 @@ export default function AdminSidebar() {
           collapsed ? "px-3 py-4 space-y-3" : "px-3.5 py-4 space-y-4"
         }`}
       >
-        {NAV_SECTIONS.map((section, sectionIdx) => (
+        {visibleSections.map((section, sectionIdx) => (
           <div key={section.title ?? `section-${sectionIdx}`} className="space-y-1">
             {section.title &&
               (collapsed ? (
@@ -188,6 +231,7 @@ export default function AdminSidebar() {
               {section.items.map((item) => {
                 const Icon = item.icon;
                 const isActive = pathname === item.href;
+                const showBadge = Boolean(item.showUnreadBadge && unreadCount > 0);
 
                 return (
                   <Link
@@ -195,7 +239,7 @@ export default function AdminSidebar() {
                     href={item.href}
                     title={collapsed ? item.label : undefined}
                     aria-label={item.label}
-                    className={`flex items-center rounded-xl text-sm font-semibold transition-all ${
+                    className={`relative flex items-center rounded-xl text-sm font-semibold transition-all ${
                       collapsed
                         ? "w-10 h-10 mx-auto justify-center"
                         : "gap-3 px-3 py-2.5"
@@ -207,7 +251,21 @@ export default function AdminSidebar() {
                   >
                     <Icon className="w-4 h-4 shrink-0" />
                     {!collapsed && (
-                      <span className="truncate">{item.label}</span>
+                      <span className="truncate flex-1">{item.label}</span>
+                    )}
+                    {showBadge && !collapsed && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                          isActive
+                            ? "bg-white text-blue-600"
+                            : "bg-rose-500 text-white"
+                        }`}
+                      >
+                        {unreadCount > 99 ? "99+" : unreadCount}
+                      </span>
+                    )}
+                    {showBadge && collapsed && (
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500" />
                     )}
                   </Link>
                 );

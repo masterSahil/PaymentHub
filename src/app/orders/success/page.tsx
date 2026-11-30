@@ -3,12 +3,14 @@
 import React, { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useAuth } from "@/context/AuthContext";
 import { CardSkeleton } from "@/components/Skeletons";
 import type { ReceiptData } from "@/components/ReceiptView";
-import { Check, Download } from "lucide-react";
+import { Check, Download, UserPlus } from "lucide-react";
 
 function SuccessContent() {
   const searchParams = useSearchParams();
+  const { user, loading: authLoading } = useAuth();
   const orderId = searchParams.get("orderId");
   const refFromQuery = searchParams.get("ref");
   const amountFromQuery = searchParams.get("amount");
@@ -17,12 +19,18 @@ function SuccessContent() {
 
   useEffect(() => {
     if (!orderId) return;
-    fetch(`/api/orders/${orderId}/receipt`)
-      .then((res) => res.json())
+    let active = true;
+    fetch(`/api/orders/${orderId}/receipt`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data.order) setOrder(data.order);
+        if (active && data?.order) setOrder(data.order);
       })
-      .catch((err) => console.error("[Order Success Receipt Fetch Error]", err));
+      .catch((err) => {
+        if (active) console.error("[Order Success Receipt Fetch Error]", err);
+      });
+    return () => {
+      active = false;
+    };
   }, [orderId]);
 
   const orderRef = order?.invoiceNumber || refFromQuery || "—";
@@ -122,13 +130,43 @@ function SuccessContent() {
           >
             Back to Store
           </Link>
+
+          {!authLoading && !user && orderId && (
+            <div className="mt-3 p-3.5 rounded-xl bg-blue-50/70 border border-blue-200/80 text-left space-y-2">
+              <div className="text-xs font-bold text-slate-900">
+                Save this receipt to an account
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Sign in or create an account with your checkout email to view this order in My Receipts and request refunds anytime.
+              </p>
+              <div className="flex items-center gap-2 pt-0.5">
+                <Link
+                  href={`/login?redirect=${encodeURIComponent(`/orders/${orderId}/receipt`)}`}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  href={`/register?redirect=${encodeURIComponent(`/orders/${orderId}/receipt`)}${
+                    order?.user?.email
+                      ? `&email=${encodeURIComponent(order.user.email)}`
+                      : ""
+                  }`}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Create Account</span>
+                </Link>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Footer message matching screenshot */}
       <div className="text-center pt-8">
         <p className="text-xs text-slate-500 font-medium">
-          Thank you for shopping with ApexVault!
+          Thank you for shopping with PaymentHub!
         </p>
       </div>
     </div>

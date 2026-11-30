@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { ShoppingBag, User as UserIcon } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
+import { isAdminPortalUser } from "@/lib/permissions";
 import { BrandLogoMark } from "@/components/BrandLogo";
 
 const emptySubscribe = () => () => {};
@@ -25,12 +26,11 @@ export default function Navbar() {
     return null;
   }
 
-  const isAdmin = user?.role === "admin";
+  const isAdmin = Boolean(user && isAdminPortalUser(user));
   const isLoggedInUser = Boolean(user && !isAdmin);
 
   const navLinks = [
     { label: "Home", href: "/" },
-    { label: "Products", href: "/products" },
     ...(isLoggedInUser ? [{ label: "My Receipts", href: "/my-orders" }] : []),
   ];
 
@@ -43,7 +43,7 @@ export default function Navbar() {
             <BrandLogoMark className="w-5 h-5" />
           </div>
           <span className="text-xl font-bold tracking-tight text-slate-900">
-            ApexVault
+            PaymentHub
           </span>
         </Link>
 
@@ -94,7 +94,7 @@ export default function Navbar() {
                 </Link>
               )}
               <Link
-                href="/profile"
+                href={isAdmin ? "/admin/settings" : "/profile"}
                 className="w-9 h-9 rounded-full bg-slate-100 text-slate-700 font-bold text-sm flex items-center justify-center hover:bg-blue-50 hover:text-blue-600 transition-colors border border-slate-200"
                 title={user.name}
               >

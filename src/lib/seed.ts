@@ -114,7 +114,7 @@ export async function seedDatabase() {
     const hashedPassword = await bcrypt.hash("admin123", 10);
     await prisma.user.create({
       data: {
-        name: "Apex Administrator",
+        name: "PaymentHub Administrator",
         email: adminEmail,
         password: hashedPassword,
         role: "admin",

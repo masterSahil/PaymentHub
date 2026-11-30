@@ -124,10 +124,10 @@ export default function FilterSelect({
   };
 
   const triggerSizeClasses = compact
-    ? "h-8 px-2.5 gap-1.5 rounded-lg bg-white hover:bg-slate-50 font-semibold tabular-nums text-xs"
+    ? "w-full justify-between h-8 px-2.5 gap-1.5 rounded-lg bg-white hover:bg-slate-50 font-semibold tabular-nums text-xs"
     : fullWidth
     ? "w-full justify-between px-3.5 py-2.5 gap-2 rounded-xl bg-white hover:bg-slate-50/70 font-medium text-sm"
-    : "justify-between px-3.5 py-2 gap-2.5 rounded-xl bg-slate-50/70 hover:bg-white font-medium text-sm";
+    : "w-full justify-between px-3.5 py-2 gap-2.5 rounded-xl bg-slate-50/70 hover:bg-white font-medium text-sm";
 
   return (
     <div className={`relative ${fullWidth ? "w-full" : "inline-block"} ${className}`}>
@@ -149,8 +149,27 @@ export default function FilterSelect({
       >
         <span className="inline-flex items-center gap-1.5 min-w-0">
           {icon && <span className="text-slate-400 shrink-0">{icon}</span>}
-          <span className={selectedOption ? "truncate" : "truncate text-slate-400"}>
-            {selectedOption?.label ?? placeholder}
+          <span className="inline-grid items-center min-w-0 text-left">
+            <span
+              className={`col-start-1 row-start-1 truncate ${
+                selectedOption ? "" : "text-slate-400"
+              }`}
+            >
+              {selectedOption?.label ?? placeholder}
+            </span>
+            {!fullWidth && (
+              <span
+                aria-hidden="true"
+                className="col-start-1 row-start-1 invisible h-0 overflow-hidden whitespace-nowrap pointer-events-none select-none flex flex-col"
+              >
+                {!compact && (!selectedOption || options.length === 0) && (
+                  <span>{placeholder}</span>
+                )}
+                {options.map((opt) => (
+                  <span key={opt.value}>{opt.label}</span>
+                ))}
+              </span>
+            )}
           </span>
         </span>
         <ChevronDown

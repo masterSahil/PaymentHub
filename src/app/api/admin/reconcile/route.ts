@@ -5,8 +5,10 @@ import {
   buildPaginationResult,
   parsePaginationParams,
   parseSortOrder,
-  requireAdmin,
+  requirePermission,
 } from "@/lib/api-utils";
+import { recordActivity, toAuditActor } from "@/lib/activity";
+import { PERMISSIONS } from "@/lib/permissions";
 import {
   reconcileOrderWithRazorpay,
   runBatchReconciliation,
@@ -15,7 +17,7 @@ import { getErrorMessage } from "@/lib/utils";
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requirePermission(PERMISSIONS.RECONCILIATION_READ);
     if (auth.errorResponse) return auth.errorResponse;
 
     const sp = req.nextUrl.searchParams;
@@ -36,6 +38,7 @@ export async function GET(req: NextRequest) {
               { invoiceNumber: { contains: ordersSearch, mode: "insensitive" } },
               { razorpayOrderId: { contains: ordersSearch, mode: "insensitive" } },
               { userRef: { is: { name: { contains: ordersSearch, mode: "insensitive" } } } },
+              { user: { path: ["name"], string_contains: ordersSearch, mode: "insensitive" } },
             ],
           }
         : {}),
@@ -226,7 +229,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requirePermission(PERMISSIONS.RECONCILIATION_RUN);
     if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json().catch(() => ({}));
@@ -235,6 +238,24 @@ export async function POST(req: NextRequest) {
 
     if (orderId) {
       const single = await reconcileOrderWithRazorpay(orderId);
+      await recordActivity({
+        req,
+        actor: toAuditActor(auth.session),
+        action: "reconciliation.single",
+        category: "reconciliation",
+        entityType: "Order",
+        entityId: orderId,
+        entityLabel: single.outcome.invoiceNumber || orderId,
+        summary: `${auth.session.name} reconciled order ${single.outcome.invoiceNumber || orderId}: ${single.outcome.detail}`,
+        metadata: { outcome: single.outcome },
+        notification: {
+          type: "info",
+          title: "Order Reconciled",
+          message: `${single.outcome.invoiceNumber || orderId}: ${single.outcome.detail}`,
+          href: "/admin/reconciliation",
+          requiredPermission: PERMISSIONS.RECONCILIATION_READ,
+        },
+      });
       return NextResponse.json({
         success: true,
         mode: "single",
@@ -250,6 +271,31 @@ export async function POST(req: NextRequest) {
       summary.refundsSettled +
       summary.refundsFailed +
       summary.dashboardRefundsImported;
+
+    await recordActivity({
+      req,
+      actor: toAuditActor(auth.session),
+      action: "reconciliation.batch",
+      category: "reconciliation",
+      entityType: "System",
+      entityLabel: `${summary.ordersChecked} orders checked`,
+      summary: `${auth.session.name} ran batch Razorpay reconciliation (${summary.ordersChecked} checked, ${changedCount} updates).`,
+      metadata: {
+        ordersChecked: summary.ordersChecked,
+        ordersUpdatedToPaid: summary.ordersUpdatedToPaid,
+        ordersUpdatedToFailed: summary.ordersUpdatedToFailed,
+        refundsSettled: summary.refundsSettled,
+        refundsFailed: summary.refundsFailed,
+        dashboardRefundsImported: summary.dashboardRefundsImported,
+      },
+      notification: {
+        type: changedCount > 0 ? "success" : "info",
+        title: "Batch Reconciliation Completed",
+        message: `Checked ${summary.ordersChecked} orders (${changedCount} updated).`,
+        href: "/admin/reconciliation",
+        requiredPermission: PERMISSIONS.RECONCILIATION_READ,
+      },
+    });
 
     return NextResponse.json({
       success: true,

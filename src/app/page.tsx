@@ -39,7 +39,7 @@ export default function HomePage() {
           <div className="lg:col-span-6 space-y-6">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-100 text-xs font-semibold text-blue-700">
               <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
-              <span>Powered by ApexVault • PaymentHub</span>
+              <span>Powered by PaymentHub</span>
             </div>
 
             <div className="space-y-4">
@@ -56,7 +56,7 @@ export default function HomePage() {
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
-                href="/products"
+                href="/#products"
                 className="group px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition-all shadow-sm shadow-blue-600/20 active:scale-[0.98] flex items-center gap-2"
               >
                 <span>Shop Products</span>
@@ -139,20 +139,11 @@ export default function HomePage() {
 
       {/* 3. Our Products Section matching reference screenshot */}
       <section id="products" className="space-y-6 pt-2">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">Our Products</h2>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Premium technology for developers and creators
-            </p>
-          </div>
-          <Link
-            href="/products"
-            className="text-sm font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1"
-          >
-            <span>View All Products</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
+        <div>
+          <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">Our Products</h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Premium technology for developers and creators
+          </p>
         </div>
 
         {/* 6 Product Cards Grid matching reference */}

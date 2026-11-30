@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getCurrentUser } from "@/lib/auth";
+import { canAccessOrder, getCurrentUser } from "@/lib/auth";
+import { recordActivity, resolveOrderActor } from "@/lib/activity";
+import { PERMISSIONS } from "@/lib/permissions";
 import {
   buildRazorpayPaymentDetails,
   fetchRazorpayPayment,
@@ -21,12 +23,6 @@ import { getErrorMessage } from "@/lib/utils";
 export async function POST(req: NextRequest) {
   try {
     const session = await getCurrentUser();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Authentication required to verify payment." },
-        { status: 401 }
-      );
-    }
 
     const body = await req.json();
     const {
@@ -52,8 +48,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Order not found." }, { status: 404 });
     }
 
-    if (order.userId && order.userId !== session.userId && session.role !== "admin") {
-      return NextResponse.json({ error: "Unauthorized order access." }, { status: 403 });
+    const allowed = await canAccessOrder(order, session);
+    if (!allowed) {
+      return NextResponse.json(
+        {
+          error: session
+            ? "Unauthorized order access."
+            : "Authentication required to verify payment.",
+        },
+        { status: session ? 403 : 401 }
+      );
     }
 
     if (order.razorpayOrderId && order.razorpayOrderId !== razorpay_order_id) {
@@ -97,7 +101,7 @@ export async function POST(req: NextRequest) {
     );
 
     // 5. Atomic conditional update (allows pending or retried failed -> paid)
-    await prisma.order.updateMany({
+    const updated = await prisma.order.updateMany({
       where: {
         id: order.id,
         status: { in: ["pending", "failed"] },
@@ -107,6 +111,42 @@ export async function POST(req: NextRequest) {
         razorpayPaymentId: razorpay_payment_id,
         razorpaySignature: razorpay_signature,
         paymentDetails: paymentDetails as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    if (updated.count === 0) {
+      return NextResponse.json({
+        success: true,
+        alreadyPaid: true,
+        orderId: order.id,
+        status: "paid",
+      });
+    }
+
+    const { actor, payerLabel } = resolveOrderActor(order, session);
+
+    await recordActivity({
+      req,
+      actor,
+      action: "order.paid",
+      category: "order",
+      entityType: "Order",
+      entityId: order.id,
+      entityLabel: order.invoiceNumber,
+      summary: `Order ${order.invoiceNumber} (₹${Number(order.amount).toFixed(2)}) payment verified and marked Paid.`,
+      metadata: {
+        invoiceNumber: order.invoiceNumber,
+        amount: order.amount,
+        razorpayPaymentId: razorpay_payment_id,
+        paymentMethod: paymentDetails.paymentMethod,
+        isGuest: !order.userId,
+      },
+      notification: {
+        type: "success",
+        title: !order.userId ? "Guest Order Paid" : "Order Paid",
+        message: `${payerLabel} completed payment for ${order.invoiceNumber} (₹${Number(order.amount).toFixed(2)}).`,
+        href: "/admin/orders",
+        requiredPermission: PERMISSIONS.ORDERS_READ,
       },
     });
 

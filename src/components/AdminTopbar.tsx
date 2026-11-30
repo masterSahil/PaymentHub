@@ -18,13 +18,26 @@ import {
   User as UserIcon,
   ArrowRight,
   ShieldCheck,
+  ScrollText,
+  Bell,
   X,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { useToast } from "@/context/ToastContext";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
+import NotificationBell from "@/components/admin/NotificationBell";
+import {
+  ALL_ADMIN_PERMISSIONS,
+  hasPermission,
+  PERMISSIONS,
+  type PermissionKey,
+} from "@/lib/permissions";
 
 interface AdminTopbarProps {
   adminName: string;
   adminEmail: string;
+  roleLabel?: string;
+  permissions?: readonly PermissionKey[];
 }
 
 interface QuickNavItem {
@@ -33,6 +46,7 @@ interface QuickNavItem {
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   keywords: string;
+  requiredPermission?: PermissionKey;
 }
 
 const ROUTE_LABELS: Record<string, string> = {
@@ -42,6 +56,8 @@ const ROUTE_LABELS: Record<string, string> = {
   "/admin/orders": "Orders",
   "/admin/refunds": "Refunds",
   "/admin/reconciliation": "Reconciliation",
+  "/admin/notifications": "Notifications",
+  "/admin/audit-logs": "Audit Logs",
   "/admin/settings": "Settings",
 };
 
@@ -52,6 +68,7 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     href: "/admin",
     icon: LayoutDashboard,
     keywords: "overview home stats revenue activity",
+    requiredPermission: PERMISSIONS.DASHBOARD_VIEW,
   },
   {
     label: "Customers",
@@ -59,6 +76,7 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     href: "/admin/users",
     icon: Users,
     keywords: "customers users accounts members buyers",
+    requiredPermission: PERMISSIONS.USERS_READ,
   },
   {
     label: "Products",
@@ -66,6 +84,7 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     href: "/admin/products",
     icon: Package,
     keywords: "catalog inventory items add edit",
+    requiredPermission: PERMISSIONS.PRODUCTS_READ,
   },
   {
     label: "Orders",
@@ -73,6 +92,7 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     href: "/admin/orders",
     icon: Receipt,
     keywords: "receipts payments invoices transactions",
+    requiredPermission: PERMISSIONS.ORDERS_READ,
   },
   {
     label: "Refunds",
@@ -80,6 +100,7 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     href: "/admin/refunds",
     icon: RotateCcw,
     keywords: "appeals payouts rrn returns",
+    requiredPermission: PERMISSIONS.REFUNDS_READ,
   },
   {
     label: "Reconciliation",
@@ -87,6 +108,23 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     href: "/admin/reconciliation",
     icon: RefreshCw,
     keywords: "razorpay webhooks sync pending",
+    requiredPermission: PERMISSIONS.RECONCILIATION_READ,
+  },
+  {
+    label: "Notifications",
+    group: "Observability & System",
+    href: "/admin/notifications",
+    icon: Bell,
+    keywords: "alerts bell activity unread notifications",
+    requiredPermission: PERMISSIONS.NOTIFICATIONS_READ,
+  },
+  {
+    label: "Audit Logs",
+    group: "Observability & System",
+    href: "/admin/audit-logs",
+    icon: ScrollText,
+    keywords: "audit logs history security trail login",
+    requiredPermission: PERMISSIONS.AUDIT_LOGS_READ,
   },
   {
     label: "Settings",
@@ -94,6 +132,7 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     href: "/admin/settings",
     icon: Settings,
     keywords: "configuration currency gst database",
+    requiredPermission: PERMISSIONS.SETTINGS_READ,
   },
   {
     label: "View Store",
@@ -121,15 +160,20 @@ function getPageLabel(pathname: string | null): string {
 export default function AdminTopbar({
   adminName,
   adminEmail,
+  roleLabel = "Admin",
+  permissions = ALL_ADMIN_PERMISSIONS,
 }: AdminTopbarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { setUser } = useAuth();
+  const { setUser, logout } = useAuth();
+  const toast = useToast();
 
   const [commandOpen, setCommandOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
+
+  useBodyScrollLock(commandOpen);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const profileRef = useRef<HTMLDivElement | null>(null);
@@ -137,16 +181,24 @@ export default function AdminTopbar({
   const pageLabel = getPageLabel(pathname);
   const initials = getInitials(adminName);
 
+  const permittedItems = useMemo(
+    () =>
+      QUICK_NAV_ITEMS.filter((item) =>
+        hasPermission(permissions, item.requiredPermission)
+      ),
+    [permissions]
+  );
+
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return QUICK_NAV_ITEMS;
-    return QUICK_NAV_ITEMS.filter(
+    if (!q) return permittedItems;
+    return permittedItems.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
         item.group.toLowerCase().includes(q) ||
         item.keywords.toLowerCase().includes(q)
     );
-  }, [query]);
+  }, [query, permittedItems]);
 
   // Ctrl+K / Cmd+K global shortcut for admin quick page search
   useEffect(() => {
@@ -223,11 +275,12 @@ export default function AdminTopbar({
   const handleLogout = async () => {
     setProfileOpen(false);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      await logout();
     } catch (err) {
       console.error("[Admin Logout Error]", err);
-    } finally {
       setUser(null);
+    } finally {
+      toast.info("Signed out", "Your admin session has ended.");
       router.push("/login");
       router.refresh();
     }
@@ -280,6 +333,9 @@ export default function AdminTopbar({
             <Search className="w-4 h-4" />
           </button>
 
+          {/* Admin Notifications Bell */}
+          <NotificationBell />
+
           {/* Admin Profile Pill & Menu */}
           <div className="relative" ref={profileRef}>
             <button
@@ -313,7 +369,7 @@ export default function AdminTopbar({
                       <div className="mt-1.5">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/80 text-xs font-bold uppercase tracking-wider">
                           <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>Admin</span>
+                          <span>{roleLabel}</span>
                         </span>
                       </div>
                     </div>
@@ -322,7 +378,7 @@ export default function AdminTopbar({
 
                 <div className="py-1">
                   <Link
-                    href="/profile"
+                    href="/admin/settings#profile"
                     onClick={() => setProfileOpen(false)}
                     className="flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50 font-medium"
                   >
@@ -366,7 +422,7 @@ export default function AdminTopbar({
       {/* BAM-Style Page Quick-Jump Modal (Ctrl+K) */}
       {commandOpen && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
           onClick={() => setCommandOpen(false)}
         >
           <div

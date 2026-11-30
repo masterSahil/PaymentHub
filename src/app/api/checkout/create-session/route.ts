@@ -1,8 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Product } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getCurrentUser } from "@/lib/auth";
-import { generateInvoiceNumber, getErrorMessage } from "@/lib/utils";
+import {
+  clearAuthCookie,
+  getGuestOrderIds,
+  resolveAuthSession,
+  setGuestOrderCookie,
+} from "@/lib/auth";
+import { recordActivity, toAuditActor } from "@/lib/activity";
+import {
+  ACCOUNT_DEACTIVATED_CODE,
+  ACCOUNT_DEACTIVATED_MESSAGE,
+} from "@/lib/constants";
+import { PERMISSIONS } from "@/lib/permissions";
+import {
+  generateInvoiceNumber,
+  getErrorMessage,
+  isValidEmail,
+} from "@/lib/utils";
 import { createRazorpayOrder } from "@/lib/razorpay";
 
 /**
@@ -20,28 +35,89 @@ interface CartLineInput {
 
 export async function POST(req: NextRequest) {
   try {
-    // 1. Authenticate user
-    const session = await getCurrentUser();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Authentication required to initiate checkout. Please log in." },
-        { status: 401 }
+    const body = await req.json();
+
+    // 1. Resolve authenticated session or validate guest checkout details
+    const authResolution = await resolveAuthSession();
+    if (authResolution.status === "deactivated") {
+      const response = NextResponse.json(
+        {
+          error: ACCOUNT_DEACTIVATED_MESSAGE,
+          code: ACCOUNT_DEACTIVATED_CODE,
+        },
+        { status: 403 }
       );
+      clearAuthCookie(response);
+      return response;
     }
 
-    // 2. Validate requested cart items
-    const body = await req.json();
+    const session =
+      authResolution.status === "authenticated" ? authResolution.user : null;
+
+    let customerName = session?.name ?? "";
+    let customerEmail = session?.email ?? "";
+    let customerPhone = "";
+    const isGuestCheckout = !session;
+
+    if (isGuestCheckout) {
+      const rawGuest =
+        body?.guest && typeof body.guest === "object"
+          ? (body.guest as { name?: unknown; email?: unknown; phone?: unknown })
+          : null;
+      customerName =
+        typeof rawGuest?.name === "string" ? rawGuest.name.trim() : "";
+      customerEmail =
+        typeof rawGuest?.email === "string"
+          ? rawGuest.email.toLowerCase().trim()
+          : "";
+      customerPhone =
+        typeof rawGuest?.phone === "string" ? rawGuest.phone.trim() : "";
+
+      if (
+        customerName.length < 2 ||
+        !isValidEmail(customerEmail)
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Please enter your full name and a valid email address for guest checkout, or sign in to continue.",
+            code: "GUEST_INFO_REQUIRED",
+          },
+          { status: 400 }
+        );
+      }
+
+      const existingAccount = await prisma.user.findUnique({
+        where: { email: customerEmail },
+        select: { isActive: true },
+      });
+      if (existingAccount && !existingAccount.isActive) {
+        return NextResponse.json(
+          {
+            error: ACCOUNT_DEACTIVATED_MESSAGE,
+            code: ACCOUNT_DEACTIVATED_CODE,
+          },
+          { status: 403 }
+        );
+      }
+    }
+
+    // 2. Validate and deduplicate requested cart items
     const rawItems: unknown[] = Array.isArray(body?.items) ? body.items : [];
-    const requestedLines: CartLineInput[] = rawItems
-      .filter((item): item is { id: string; quantity: unknown } => {
-        if (!item || typeof item !== "object") return false;
-        const rec = item as { id?: unknown; quantity?: unknown };
-        return typeof rec.id === "string" && Number(rec.quantity) > 0;
-      })
-      .map((item) => ({
-        id: item.id,
-        quantity: Math.floor(Number(item.quantity)),
-      }));
+    const quantityByProductId = new Map<string, number>();
+    for (const item of rawItems) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as { id?: unknown; quantity?: unknown };
+      if (typeof rec.id !== "string" || !rec.id.trim()) continue;
+      const qty = Math.floor(Number(rec.quantity));
+      if (!Number.isFinite(qty) || qty < 1) continue;
+      const id = rec.id.trim();
+      quantityByProductId.set(id, (quantityByProductId.get(id) ?? 0) + qty);
+    }
+
+    const requestedLines: CartLineInput[] = Array.from(
+      quantityByProductId.entries()
+    ).map(([id, quantity]) => ({ id, quantity }));
 
     if (requestedLines.length === 0) {
       return NextResponse.json(
@@ -108,11 +184,12 @@ export async function POST(req: NextRequest) {
     const newOrder = await prisma.order.create({
       data: {
         invoiceNumber,
-        userId: session.userId,
+        userId: session ? session.userId : null,
         user: {
-          userId: session.userId,
-          name: session.name,
-          email: session.email,
+          ...(session ? { userId: session.userId } : { isGuest: true }),
+          name: customerName,
+          email: customerEmail,
+          ...(customerPhone ? { phone: customerPhone } : {}),
         },
         productId: primaryProduct.id,
         product: {
@@ -144,7 +221,8 @@ export async function POST(req: NextRequest) {
       notes: {
         internalOrderId: newOrder.id,
         invoiceNumber,
-        userId: session.userId,
+        userId: session ? session.userId : "guest",
+        ...(isGuestCheckout ? { guestEmail: customerEmail } : {}),
       },
     });
 
@@ -154,9 +232,39 @@ export async function POST(req: NextRequest) {
       data: { razorpayOrderId: rzpOrder.id },
     });
 
+    await recordActivity({
+      req,
+      actor: session
+        ? toAuditActor(session)
+        : { name: customerName, email: customerEmail, role: "guest" },
+      action: "order.created",
+      category: "order",
+      entityType: "Order",
+      entityId: newOrder.id,
+      entityLabel: newOrder.invoiceNumber,
+      summary: `${customerName}${isGuestCheckout ? " (Guest)" : ""} initiated order ${newOrder.invoiceNumber} (${orderTitle}) for ₹${totalAmount.toFixed(2)}.`,
+      metadata: {
+        invoiceNumber: newOrder.invoiceNumber,
+        amount: totalAmount,
+        razorpayOrderId: rzpOrder.id,
+        itemCount: lineItems.length,
+        isGuest: isGuestCheckout,
+      },
+      notification: {
+        type: "info",
+        title: isGuestCheckout
+          ? "New Guest Order Initiated"
+          : "New Order Initiated",
+        message: `${customerName}${isGuestCheckout ? " (Guest)" : ""} started checkout ${newOrder.invoiceNumber} for ₹${totalAmount.toFixed(2)}.`,
+        href: "/admin/orders",
+        requiredPermission: PERMISSIONS.ORDERS_READ,
+      },
+    });
+
     // 8. Return data needed by frontend to open Razorpay Checkout popup
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
+      isGuest: isGuestCheckout,
       orderId: newOrder.id,
       invoiceNumber: newOrder.invoiceNumber,
       razorpayOrderId: rzpOrder.id,
@@ -165,10 +273,18 @@ export async function POST(req: NextRequest) {
       currency: rzpOrder.currency,
       keyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_ID || "",
       customer: {
-        name: session.name,
-        email: session.email,
+        name: customerName,
+        email: customerEmail,
+        ...(customerPhone ? { contact: customerPhone } : {}),
       },
     });
+
+    if (isGuestCheckout) {
+      const existingGuestIds = await getGuestOrderIds();
+      setGuestOrderCookie(response, newOrder.id, existingGuestIds);
+    }
+
+    return response;
   } catch (error: unknown) {
     console.error("[Razorpay Create Order Error]", error);
     return NextResponse.json(

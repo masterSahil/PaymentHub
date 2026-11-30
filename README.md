@@ -1,4 +1,4 @@
-# 🚀 ApexVault — Fullstack Mamo Pay Payment Gateway Integration Hub
+# 🚀 PaymentHub — Fullstack Mamo Pay Payment Gateway Integration Hub
 
 A complete, production-grade **Next.js 16 (App Router) + PostgreSQL + Prisma ORM + Tailwind CSS** project built specifically to master **Mamo Pay Payment Gateway integration**, checkout architectures, idempotent webhooks, automated VAT invoicing, and administrative ledger reconciliation.
 
@@ -65,7 +65,7 @@ Content-Type: application/json
 
 {
   "title": "Order INV-2025-48291 - ApexKey Studio Keyboard",
-  "description": "ApexVault Purchase: ApexKey Studio Keyboard",
+  "description": "PaymentHub Purchase: ApexKey Studio Keyboard",
   "amount": 499.00,
   "amount_currency": "AED",
   "email": "customer@example.com",
@@ -302,7 +302,7 @@ The database automatically seeds demo accounts with 1-click convenience buttons 
 
 ## 💳 Connecting Real Mamo Pay Sandbox Keys
 
-ApexVault includes an **intelligent interactive sandbox simulator** out-of-the-box so you can test complete payment flows immediately.
+PaymentHub includes an **intelligent interactive sandbox simulator** out-of-the-box so you can test complete payment flows immediately.
 
 When you obtain your credentials from [Mamo Business](https://sandbox.mamopay.com):
 1. Open `.env.local`
@@ -312,7 +312,7 @@ When you obtain your credentials from [Mamo Business](https://sandbox.mamopay.co
    MAMOPAY_WEBHOOK_SECRET=your_webhook_secret_from_mamo_dashboard
    MAMOPAY_ENVIRONMENT=sandbox
    ```
-3. Restart the server (`npm run dev`). ApexVault will now seamlessly generate live Mamo Pay checkout pages!
+3. Restart the server (`npm run dev`). PaymentHub will now seamlessly generate live Mamo Pay checkout pages!
 
 ---
 
@@ -331,7 +331,7 @@ Webhooks can be retried multiple times by payment gateways if network latency oc
 In the UAE, standard VAT is 5%. When retail prices include VAT:
 $$\text{Subtotal} = \frac{\text{Total Amount}}{1.05}$$
 $$\text{VAT Amount} = \text{Total Amount} - \text{Subtotal}$$
-ApexVault calculates this down to two decimal places and locks it into the official tax receipt record upon order creation.
+PaymentHub calculates this down to two decimal places and locks it into the official tax receipt record upon order creation.
 
 ---
 

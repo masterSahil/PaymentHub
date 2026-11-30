@@ -63,13 +63,15 @@ export function FormAlert({
           : "bg-emerald-50 border-emerald-200 text-emerald-800"
       }`}
     >
-      <div className="flex items-start gap-2.5 min-w-0">
+      <div className="flex items-start gap-2.5 min-w-0 flex-1">
         {isError ? (
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
         ) : (
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
         )}
-        <span className="font-medium">{message}</span>
+        <span className="font-medium min-w-0 break-words [overflow-wrap:anywhere]">
+          {message}
+        </span>
       </div>
       {onDismiss && (
         <button

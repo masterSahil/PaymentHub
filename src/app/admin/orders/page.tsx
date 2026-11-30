@@ -18,6 +18,8 @@ import {
   validateRefundAmount,
 } from "@/components/RefundFormControls";
 import { useAdminTableState } from "@/hooks/useAdminTableState";
+import { useToast } from "@/context/ToastContext";
+import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { downloadCsvFile } from "@/lib/csv";
 import {
   computeClientRefundSummary,
@@ -121,6 +123,8 @@ function AdminOrdersContent() {
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const appToast = useToast();
+  const { refreshNotifications } = useAdminNotifications();
 
   const fetchOrders = useCallback(async () => {
     try {
@@ -224,14 +228,19 @@ function AdminOrdersContent() {
         return;
       }
 
+      const successMsg = data.message || "Refund initiated via Razorpay.";
       setToast({
         type: "success",
-        message: data.message || "Refund initiated via Razorpay.",
+        message: successMsg,
       });
+      appToast.success("Refund initiated", successMsg);
+      void refreshNotifications({ silentToast: true });
       setRefundOrder(null);
       await fetchOrders();
     } catch (err: unknown) {
-      setRefundError(getErrorMessage(err, "Network error initiating refund."));
+      const errMsg = getErrorMessage(err, "Network error initiating refund.");
+      setRefundError(errMsg);
+      appToast.error("Refund failed", errMsg);
     } finally {
       setRefundSubmitting(false);
     }
@@ -247,25 +256,32 @@ function AdminOrdersContent() {
         });
         const data = await res.json();
         if (!res.ok) {
+          const errMsg = data.error || "Failed to sync order with Razorpay.";
           setToast({
             type: "error",
-            message: data.error || "Failed to sync order with Razorpay.",
+            message: errMsg,
           });
+          appToast.error("Sync failed", errMsg);
           return;
         }
+        const successMsg = data.message || "Order synced with Razorpay.";
         setToast({
           type: "success",
-          message: data.message || "Order synced with Razorpay.",
+          message: successMsg,
         });
+        appToast.success("Order synced", successMsg);
+        void refreshNotifications({ silentToast: true });
         await fetchOrders();
       } catch (err: unknown) {
+        const errMsg = getErrorMessage(err, "Network error syncing order.");
         setToast({
           type: "error",
-          message: getErrorMessage(err, "Network error syncing order."),
+          message: errMsg,
         });
+        appToast.error("Sync failed", errMsg);
       }
     },
-    [fetchOrders]
+    [fetchOrders, appToast, refreshNotifications]
   );
 
   const columns = useMemo<ColumnDef<AdminOrderRow, unknown>[]>(

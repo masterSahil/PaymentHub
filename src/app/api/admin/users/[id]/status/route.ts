@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireAdmin } from "@/lib/api-utils";
+import { requirePermission } from "@/lib/api-utils";
+import { recordActivity, toAuditActor } from "@/lib/activity";
+import { PERMISSIONS } from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
 /** Toggle or explicitly set a customer's active/inactive status. */
@@ -9,7 +11,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requirePermission(PERMISSIONS.USERS_WRITE);
     if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await context.params;
@@ -76,6 +78,29 @@ export async function PATCH(
         role: true,
         isActive: true,
         createdAt: true,
+      },
+    });
+
+    const actionVerb = updated.isActive ? "activated" : "deactivated";
+    await recordActivity({
+      req,
+      actor: toAuditActor(auth.session),
+      action: updated.isActive ? "user.activated" : "user.deactivated",
+      category: "user",
+      entityType: "User",
+      entityId: updated.id,
+      entityLabel: updated.email,
+      status: updated.isActive ? "success" : "warning",
+      summary: `${auth.session.name} ${actionVerb} customer ${updated.name} (${updated.email}).`,
+      metadata: {
+        isActive: { from: existing.isActive, to: updated.isActive },
+      },
+      notification: {
+        type: updated.isActive ? "success" : "warning",
+        title: updated.isActive ? "Customer Activated" : "Customer Deactivated",
+        message: `${updated.name} (${updated.email}) was ${actionVerb} by ${auth.session.name}.`,
+        href: "/admin/users",
+        requiredPermission: PERMISSIONS.USERS_READ,
       },
     });
 

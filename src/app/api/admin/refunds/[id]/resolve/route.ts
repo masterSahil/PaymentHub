@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getCurrentUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/api-utils";
+import { recordActivity, toAuditActor } from "@/lib/activity";
+import { PERMISSIONS } from "@/lib/permissions";
 import { executeRazorpayRefundForOrder, resolveRefundHttpError } from "@/lib/refunds";
 
 /**
@@ -16,14 +18,18 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getCurrentUser();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-    }
+    const auth = await requirePermission(PERMISSIONS.REFUNDS_RESOLVE);
+    if (auth.errorResponse) return auth.errorResponse;
+    const session = auth.session;
 
     const { id } = await params;
     const refund = await prisma.refund.findUnique({
       where: { id },
+      include: {
+        order: {
+          select: { invoiceNumber: true },
+        },
+      },
     });
 
     if (!refund) {
@@ -57,6 +63,32 @@ export async function POST(
         },
       });
 
+      const invoiceLabel = refund.order?.invoiceNumber || refund.orderId;
+      await recordActivity({
+        req,
+        actor: toAuditActor(session),
+        action: "refund.rejected",
+        category: "refund",
+        entityType: "Refund",
+        entityId: updated.id,
+        entityLabel: invoiceLabel,
+        status: "warning",
+        summary: `${session.name} rejected refund request on ${invoiceLabel} (₹${Number(refund.amount).toFixed(2)}).`,
+        metadata: {
+          orderId: refund.orderId,
+          invoiceNumber: invoiceLabel,
+          amount: refund.amount,
+          adminNote,
+        },
+        notification: {
+          type: "warning",
+          title: "Refund Request Rejected",
+          message: `Refund on ${invoiceLabel} was rejected by ${session.name}.`,
+          href: "/admin/refunds",
+          requiredPermission: PERMISSIONS.REFUNDS_READ,
+        },
+      });
+
       return NextResponse.json({
         success: true,
         refund: updated,
@@ -84,6 +116,32 @@ export async function POST(
         adminNote: adminNote || undefined,
         existingRefundId: refund.id,
         requestedBy: "customer",
+      });
+
+      const invoiceLabel = refund.order?.invoiceNumber || refund.orderId;
+      await recordActivity({
+        req,
+        actor: toAuditActor(session),
+        action: "refund.approved",
+        category: "refund",
+        entityType: "Refund",
+        entityId: result.refund.id,
+        entityLabel: invoiceLabel,
+        summary: `${session.name} approved ₹${Number(result.refund.amount).toFixed(2)} refund on ${invoiceLabel}.`,
+        metadata: {
+          orderId: refund.orderId,
+          invoiceNumber: invoiceLabel,
+          amount: result.refund.amount,
+          speed,
+          razorpayRefundId: result.refund.razorpayRefundId,
+        },
+        notification: {
+          type: "success",
+          title: "Refund Approved",
+          message: `₹${Number(result.refund.amount).toFixed(2)} refund approved for ${invoiceLabel} by ${session.name}.`,
+          href: "/admin/refunds",
+          requiredPermission: PERMISSIONS.REFUNDS_READ,
+        },
       });
 
       return NextResponse.json({

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -6,8 +7,14 @@ import {
   parsePaginationParams,
   parseSortKey,
   parseSortOrder,
-  requireAdmin,
+  requirePermission,
 } from "@/lib/api-utils";
+import { recordActivity, toAuditActor } from "@/lib/activity";
+import { PERMISSIONS } from "@/lib/permissions";
+import {
+  formatProductRecord,
+  normalizeProductImages,
+} from "@/lib/product-images";
 import { getErrorMessage } from "@/lib/utils";
 
 type ProductSortKey = "title" | "category" | "price" | "inStock" | "createdAt";
@@ -27,7 +34,7 @@ export async function GET(req: NextRequest) {
     const hasPaginationParam = sp.has("page") || sp.has("limit") || fetchAll;
 
     if (fetchAll) {
-      const auth = await requireAdmin();
+      const auth = await requirePermission(PERMISSIONS.PRODUCTS_READ);
       if (auth.errorResponse) return auth.errorResponse;
     }
 
@@ -36,10 +43,7 @@ export async function GET(req: NextRequest) {
         orderBy: { createdAt: "desc" },
       });
 
-      const formatted = products.map((p) => ({
-        ...p,
-        _id: p.id,
-      }));
+      const formatted = products.map((p) => formatProductRecord(p));
 
       return NextResponse.json({ success: true, products: formatted });
     }
@@ -85,10 +89,7 @@ export async function GET(req: NextRequest) {
       ...(fetchAll ? {} : { skip: pagination.skip, take: pagination.take }),
     });
 
-    const formatted = products.map((p) => ({
-      ...p,
-      _id: p.id,
-    }));
+    const formatted = products.map((p) => formatProductRecord(p));
 
     return NextResponse.json({
       success: true,
@@ -109,51 +110,235 @@ export async function GET(req: NextRequest) {
   }
 }
 
+const MAX_BULK_PRODUCTS = 100;
+
+interface RawProductInput {
+  title?: unknown;
+  description?: unknown;
+  price?: unknown;
+  features?: unknown;
+  badge?: unknown;
+  category?: unknown;
+  imageUrl?: unknown;
+  images?: unknown;
+  inStock?: unknown;
+}
+
+function buildUniqueProductSlug(title: string): string {
+  const baseSlug =
+    title
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)+/g, "") || "product";
+  const uniqueSuffix = `${Date.now().toString(36)}-${crypto
+    .randomBytes(3)
+    .toString("hex")}`;
+  return `${baseSlug}-${uniqueSuffix}`;
+}
+
+function parseBooleanInput(val: unknown, fallback = true): boolean {
+  if (typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    const normalized = val.trim().toLowerCase();
+    if (normalized === "false" || normalized === "0" || normalized === "no") {
+      return false;
+    }
+    if (normalized === "true" || normalized === "1" || normalized === "yes") {
+      return true;
+    }
+  }
+  if (typeof val === "number") return val !== 0;
+  return val !== undefined && val !== null ? Boolean(val) : fallback;
+}
+
+function validateAndNormalizeProductInput(
+  raw: RawProductInput,
+  index: number,
+  total: number
+): { data?: Prisma.ProductCreateManyInput; error?: string } {
+  const title = typeof raw.title === "string" ? raw.title.trim() : "";
+  const description =
+    typeof raw.description === "string" ? raw.description.trim() : "";
+  const numericPrice = Number(raw.price);
+  const labelPrefix =
+    total > 1
+      ? `Product #${index + 1}${title ? ` ("${title}")` : ""}: `
+      : "";
+
+  if (!title || !description || !Number.isFinite(numericPrice) || numericPrice <= 0) {
+    return {
+      error: `${labelPrefix}Valid title, description, and price greater than 0 are required.`,
+    };
+  }
+
+  const { images, error: imageError } = normalizeProductImages(
+    raw.images,
+    raw.imageUrl
+  );
+  if (imageError) {
+    return {
+      error: `${labelPrefix}${imageError}`,
+    };
+  }
+
+  const cleanFeatures = Array.isArray(raw.features)
+    ? raw.features.map((f: unknown) => String(f).trim()).filter(Boolean)
+    : [];
+
+  return {
+    data: {
+      title,
+      slug: buildUniqueProductSlug(title),
+      description,
+      features: cleanFeatures,
+      price: Number(numericPrice.toFixed(2)),
+      currency: "INR",
+      badge: typeof raw.badge === "string" ? raw.badge.trim() : "",
+      category:
+        typeof raw.category === "string" && raw.category.trim()
+          ? raw.category.trim()
+          : "Hardware",
+      imageUrl: images[0] ?? "",
+      images,
+      inStock: parseBooleanInput(raw.inStock, true),
+    },
+  };
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requirePermission(PERMISSIONS.PRODUCTS_WRITE);
     if (auth.errorResponse) return auth.errorResponse;
 
-    const body = await req.json();
-    const { title, description, price, features, badge, category, imageUrl, inStock } = body;
+    const body: unknown = await req.json();
+    let rawItems: RawProductInput[];
 
-    const numericPrice = Number(price);
-    if (!title?.trim() || !description?.trim() || !Number.isFinite(numericPrice) || numericPrice <= 0) {
+    if (Array.isArray(body)) {
+      rawItems = body as RawProductInput[];
+    } else if (
+      body &&
+      typeof body === "object" &&
+      "products" in body &&
+      Array.isArray((body as { products?: unknown }).products)
+    ) {
+      rawItems = (body as { products: RawProductInput[] }).products;
+    } else if (body && typeof body === "object") {
+      rawItems = [body as RawProductInput];
+    } else {
       return NextResponse.json(
-        { error: "Valid title, description, and price greater than 0 are required." },
+        { error: "Invalid request payload." },
         { status: 400 }
       );
     }
 
-    const slug =
-      title
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)+/g, "") + `-${Date.now().toString().slice(-4)}`;
+    if (rawItems.length === 0) {
+      return NextResponse.json(
+        { error: "At least one product is required." },
+        { status: 400 }
+      );
+    }
 
-    const cleanFeatures = Array.isArray(features)
-      ? features.map((f: unknown) => String(f).trim()).filter(Boolean)
-      : [];
+    if (rawItems.length > MAX_BULK_PRODUCTS) {
+      return NextResponse.json(
+        {
+          error: `Maximum ${MAX_BULK_PRODUCTS} products can be uploaded per batch.`,
+        },
+        { status: 400 }
+      );
+    }
 
-    const newProduct = await prisma.product.create({
-      data: {
-        title: title.trim(),
-        slug,
-        description: description.trim(),
-        features: cleanFeatures,
-        price: Number(numericPrice.toFixed(2)),
-        currency: "INR",
-        badge: typeof badge === "string" ? badge.trim() : "",
-        category: typeof category === "string" && category.trim() ? category.trim() : "Hardware",
-        imageUrl: typeof imageUrl === "string" ? imageUrl.trim() : "",
-        inStock: inStock !== undefined ? Boolean(inStock) : true,
+    const preparedData: Prisma.ProductCreateManyInput[] = [];
+    for (let i = 0; i < rawItems.length; i++) {
+      const item = rawItems[i];
+      if (!item || typeof item !== "object") {
+        return NextResponse.json(
+          { error: `Product #${i + 1}: Invalid product entry.` },
+          { status: 400 }
+        );
+      }
+      const result = validateAndNormalizeProductInput(item, i, rawItems.length);
+      if (result.error || !result.data) {
+        return NextResponse.json(
+          { error: result.error || "Invalid product data." },
+          { status: 400 }
+        );
+      }
+      preparedData.push(result.data);
+    }
+
+    if (preparedData.length === 1) {
+      const newProduct = await prisma.product.create({
+        data: preparedData[0],
+      });
+      const formatted = formatProductRecord(newProduct);
+
+      await recordActivity({
+        req,
+        actor: toAuditActor(auth.session),
+        action: "product.created",
+        category: "product",
+        entityType: "Product",
+        entityId: newProduct.id,
+        entityLabel: newProduct.title,
+        summary: `${auth.session.name} created product "${newProduct.title}" (₹${newProduct.price}).`,
+        metadata: {
+          title: newProduct.title,
+          category: newProduct.category,
+          price: newProduct.price,
+          inStock: newProduct.inStock,
+        },
+        notification: {
+          type: "success",
+          title: "New Product Added",
+          message: `"${newProduct.title}" (${newProduct.category}) added by ${auth.session.name}.`,
+          href: "/admin/products",
+          requiredPermission: PERMISSIONS.PRODUCTS_READ,
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        count: 1,
+        product: formatted,
+        products: [formatted],
+      });
+    }
+
+    const createdProducts = await prisma.$transaction((tx) =>
+      tx.product.createManyAndReturn({
+        data: preparedData,
+      })
+    );
+
+    const formattedProducts = createdProducts.map((p) => formatProductRecord(p));
+
+    await recordActivity({
+      req,
+      actor: toAuditActor(auth.session),
+      action: "product.bulk_created",
+      category: "product",
+      entityType: "Product",
+      entityLabel: `${formattedProducts.length} products`,
+      summary: `${auth.session.name} bulk-created ${formattedProducts.length} products.`,
+      metadata: {
+        count: formattedProducts.length,
+        titles: createdProducts.slice(0, 10).map((p) => p.title),
+      },
+      notification: {
+        type: "success",
+        title: "Bulk Products Added",
+        message: `${formattedProducts.length} new products added by ${auth.session.name}.`,
+        href: "/admin/products",
+        requiredPermission: PERMISSIONS.PRODUCTS_READ,
       },
     });
 
     return NextResponse.json({
       success: true,
-      product: { ...newProduct, _id: newProduct.id },
+      count: formattedProducts.length,
+      products: formattedProducts,
+      message: `${formattedProducts.length} products created.`,
     });
   } catch (error: unknown) {
     console.error("[Products POST Error]", error);

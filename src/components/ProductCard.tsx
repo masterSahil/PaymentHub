@@ -1,8 +1,11 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
+import { useToast } from "@/context/ToastContext";
+import ImageCarousel from "@/components/ui/ImageCarousel";
+import { extractProductGalleryImages } from "@/lib/product-images";
 import { Plus, Minus, ShoppingBag } from "lucide-react";
 
 export interface ProductItem {
@@ -17,21 +20,35 @@ export interface ProductItem {
   badge?: string;
   category: string;
   imageUrl?: string;
+  images?: string[];
   inStock: boolean;
 }
 
-export default function ProductCard({ product }: { product: ProductItem }) {
+export default function ProductCard({
+  product,
+  previewMode = false,
+}: {
+  product: ProductItem;
+  previewMode?: boolean;
+}) {
   const { cart, addToCart, updateQuantity } = useCart();
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const toast = useToast();
+  const isAdmin = !previewMode && user?.role === "admin";
   const productId = product.id || product._id || product.slug;
+  const galleryImages = useMemo(
+    () => extractProductGalleryImages(product.images, product.imageUrl),
+    [product.images, product.imageUrl]
+  );
+  const primaryImage = galleryImages[0] ?? product.imageUrl ?? "";
 
   const cartItem = cart.find(
     (item) => item.id === productId || (product.slug && item.slug === product.slug)
   );
-  const quantity = cartItem ? cartItem.quantity : 0;
+  const quantity = previewMode ? 0 : cartItem ? cartItem.quantity : 0;
 
   const handleAddToCart = () => {
+    if (previewMode) return;
     addToCart({
       id: productId,
       title: product.title,
@@ -39,8 +56,9 @@ export default function ProductCard({ product }: { product: ProductItem }) {
       description: product.description,
       price: product.price,
       currency: product.currency || "INR",
-      imageUrl: product.imageUrl,
+      imageUrl: primaryImage,
     });
+    toast.success("Added to cart", `${product.title} added to your cart.`);
   };
 
   const handleDecrease = () => {
@@ -55,23 +73,21 @@ export default function ProductCard({ product }: { product: ProductItem }) {
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:shadow-md transition-all duration-300 flex flex-col justify-between group">
-      {/* Product Image preview frame */}
-      <div className="relative h-48 w-full rounded-xl overflow-hidden mb-4 bg-slate-50 border border-slate-100 flex items-center justify-center p-3 group-hover:bg-blue-50/30 transition-colors">
-        {product.imageUrl ? (
-          <img
-            src={product.imageUrl}
-            alt={product.title}
-            className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-300"
-          />
-        ) : (
-          <div className="w-16 h-16 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center font-black text-2xl">
-            {product.title.charAt(0)}
-          </div>
-        )}
+      {/* Product Image preview frame / carousel */}
+      <div
+        className={`relative h-48 w-full rounded-xl overflow-hidden mb-4 bg-slate-50 border border-slate-100 flex items-center justify-center group-hover:bg-blue-50/30 transition-colors ${
+          galleryImages.length > 1 ? "p-0" : "p-3"
+        }`}
+      >
+        <ImageCarousel
+          images={galleryImages}
+          alt={product.title}
+          fallbackInitial={product.title.charAt(0)}
+        />
 
         {/* Badge if available */}
         {product.badge && (
-          <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+          <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 pointer-events-none">
             {product.badge}
           </span>
         )}
@@ -134,7 +150,13 @@ export default function ProductCard({ product }: { product: ProductItem }) {
               <button
                 onClick={handleAddToCart}
                 type="button"
-                className="px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white shadow-xs shadow-blue-500/20"
+                tabIndex={previewMode ? -1 : undefined}
+                aria-disabled={previewMode || undefined}
+                className={`px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-1.5 transition-all bg-blue-600 text-white shadow-xs shadow-blue-500/20 ${
+                  previewMode
+                    ? "cursor-default"
+                    : "active:scale-95 cursor-pointer hover:bg-blue-700 active:bg-blue-800"
+                }`}
               >
                 <ShoppingBag className="w-4 h-4" />
                 <span>Add to Cart</span>

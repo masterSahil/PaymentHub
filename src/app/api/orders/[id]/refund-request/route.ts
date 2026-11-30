@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
+import { recordActivity, toAuditActor } from "@/lib/activity";
+import { PERMISSIONS } from "@/lib/permissions";
 import { fromPaise, toPaise } from "@/lib/refunds";
 import { getErrorMessage } from "@/lib/utils";
 
@@ -137,7 +139,7 @@ export async function POST(
         },
       });
 
-      return { refund };
+      return { refund, invoiceNumber: order.invoiceNumber };
     });
 
     if ("error" in txResult) {
@@ -146,6 +148,32 @@ export async function POST(
         { status: txResult.status }
       );
     }
+
+    await recordActivity({
+      req,
+      actor: toAuditActor(session),
+      action: "refund.requested",
+      category: "refund",
+      entityType: "Refund",
+      entityId: txResult.refund.id,
+      entityLabel: txResult.invoiceNumber,
+      status: "warning",
+      summary: `${session.name} requested a ₹${txResult.refund.amount.toFixed(2)} refund for order ${txResult.invoiceNumber}.`,
+      metadata: {
+        orderId: txResult.refund.orderId,
+        invoiceNumber: txResult.invoiceNumber,
+        amount: txResult.refund.amount,
+        speedRequested: txResult.refund.speedRequested,
+        reason: txResult.refund.reason,
+      },
+      notification: {
+        type: "warning",
+        title: "New Refund Request",
+        message: `${session.name} requested ₹${txResult.refund.amount.toFixed(2)} refund on ${txResult.invoiceNumber}.`,
+        href: "/admin/refunds",
+        requiredPermission: PERMISSIONS.REFUNDS_READ,
+      },
+    });
 
     return NextResponse.json({
       success: true,

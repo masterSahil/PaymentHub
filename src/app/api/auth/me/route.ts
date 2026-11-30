@@ -1,38 +1,44 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { clearAuthCookie, resolveAuthSession } from "@/lib/auth";
+import {
+  ACCOUNT_DEACTIVATED_CODE,
+  ACCOUNT_DEACTIVATED_MESSAGE,
+} from "@/lib/constants";
 import { getErrorMessage } from "@/lib/utils";
 
 export async function GET() {
   try {
-    const session = await getCurrentUser();
-    if (!session) {
-      return NextResponse.json({ user: null });
+    const resolution = await resolveAuthSession();
+
+    if (resolution.status !== "authenticated") {
+      const isDeactivated = resolution.status === "deactivated";
+      const response = NextResponse.json({
+        user: null,
+        ...(isDeactivated
+          ? {
+              reason: "deactivated",
+              code: ACCOUNT_DEACTIVATED_CODE,
+              error: ACCOUNT_DEACTIVATED_MESSAGE,
+            }
+          : {}),
+      });
+      if (resolution.hasCookie) {
+        clearAuthCookie(response);
+      }
+      return response;
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: session.userId },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        isActive: true,
-        createdAt: true,
-      },
-    });
-
-    if (!user || !user.isActive) {
-      return NextResponse.json({ user: null });
-    }
-
+    const { user } = resolution;
     return NextResponse.json({
       user: {
-        id: user.id,
-        _id: user.id,
+        id: user.userId,
+        _id: user.userId,
         name: user.name,
         email: user.email,
         role: user.role,
+        roleId: user.roleId ?? null,
+        roleName: user.roleName ?? null,
+        permissions: user.permissions,
         createdAt: user.createdAt,
       },
     });

@@ -3,7 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, Edit2, Trash2, Loader2, Package } from "lucide-react";
+import { Plus, Edit2, Trash2, Package, Eye } from "lucide-react";
 import { TableSkeleton } from "@/components/Skeletons";
 import AdminDataTable, {
   type AdminColumnMeta,
@@ -12,46 +12,23 @@ import ActionMenu from "@/components/ui/ActionMenu";
 import Checkbox from "@/components/ui/Checkbox";
 import SearchInput from "@/components/ui/SearchInput";
 import FilterSelect from "@/components/ui/FilterSelect";
-import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { BooleanStatusBadge } from "@/components/ui/StatusBadge";
-import {
-  FormAlert,
-  FormField,
-  getInputClassName,
-} from "@/components/ui/FormField";
+import { FormAlert } from "@/components/ui/FormField";
 import ExportCsvButton from "@/components/ui/ExportCsvButton";
-import type { ProductItem } from "@/components/ProductCard";
+import ProductFormDrawer, {
+  type AdminProductRow,
+} from "@/components/admin/ProductFormDrawer";
+import ProductPreviewDrawer from "@/components/admin/ProductPreviewDrawer";
 import { useAdminTableState } from "@/hooks/useAdminTableState";
+import { useToast } from "@/context/ToastContext";
+import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { PRODUCT_CATEGORIES } from "@/lib/constants";
 import { downloadCsvFile } from "@/lib/csv";
+import { extractProductGalleryImages } from "@/lib/product-images";
 import { formatINR, formatShortDate, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
-
-type AdminProductRow = ProductItem & { createdAt?: string };
-
-interface ProductFormState {
-  title: string;
-  category: string;
-  price: string;
-  badge: string;
-  imageUrl: string;
-  description: string;
-  featuresText: string;
-  inStock: boolean;
-}
-
-const EMPTY_FORM: ProductFormState = {
-  title: "",
-  category: "Hardware",
-  price: "",
-  badge: "",
-  imageUrl: "",
-  description: "",
-  featuresText: "",
-  inStock: true,
-};
 
 const CATEGORY_TABS = ["All", ...PRODUCT_CATEGORIES];
 const VALID_PRODUCT_SORTS = new Set([
@@ -132,20 +109,15 @@ function AdminProductsContent() {
 
   const [products, setProducts] = useState<AdminProductRow[]>([]);
 
-  // Drawer state
+  // Drawer & preview state
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerSessionKey, setDrawerSessionKey] = useState(0);
   const [editingProduct, setEditingProduct] = useState<AdminProductRow | null>(
     null
   );
-  const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
-  const [saving, setSaving] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{
-    title?: string;
-    price?: string;
-    imageUrl?: string;
-    description?: string;
-  }>({});
-  const [formError, setFormError] = useState<string | null>(null);
+  const [previewProduct, setPreviewProduct] = useState<AdminProductRow | null>(
+    null
+  );
 
   // Selection & bulk/single delete confirmation state
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -154,7 +126,12 @@ function AdminProductsContent() {
     title?: string;
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [pageError, setPageError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+  const appToast = useToast();
+  const { refreshNotifications } = useAdminNotifications();
 
   const loadProducts = useCallback(async () => {
     try {
@@ -169,7 +146,10 @@ function AdminProductsContent() {
       if (Array.isArray(data.products)) setProducts(data.products);
       if (data.pagination) applyPagination(data.pagination);
     } catch (err: unknown) {
-      setPageError(getErrorMessage(err, "Failed to load products."));
+      setBanner({
+        type: "error",
+        message: getErrorMessage(err, "Failed to load products."),
+      });
     } finally {
       setLoading(false);
     }
@@ -201,7 +181,10 @@ function AdminProductsContent() {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setPageError(getErrorMessage(err, "Failed to load products."));
+          setBanner({
+            type: "error",
+            message: getErrorMessage(err, "Failed to load products."),
+          });
         }
       })
       .finally(() => {
@@ -226,124 +209,30 @@ function AdminProductsContent() {
 
   const openCreateDrawer = () => {
     setEditingProduct(null);
-    setForm(EMPTY_FORM);
-    setFieldErrors({});
-    setFormError(null);
+    setDrawerSessionKey((prev) => prev + 1);
     setDrawerOpen(true);
   };
 
   const openEditDrawer = useCallback((product: AdminProductRow) => {
     setEditingProduct(product);
-    setForm({
-      title: product.title || "",
-      category: product.category || "Hardware",
-      price: String(product.price ?? ""),
-      badge: product.badge || "",
-      imageUrl: product.imageUrl || "",
-      description: product.description || "",
-      featuresText: Array.isArray(product.features)
-        ? product.features.join("\n")
-        : "",
-      inStock: product.inStock !== undefined ? Boolean(product.inStock) : true,
-    });
-    setFieldErrors({});
-    setFormError(null);
+    setDrawerSessionKey((prev) => prev + 1);
     setDrawerOpen(true);
   }, []);
 
-  const closeDrawer = () => {
-    if (saving) return;
+  const handleSavedProducts = async (message: string) => {
+    setBanner({ type: "success", message });
+    appToast.success(editingProduct ? "Product updated" : "Product saved", message);
+    void refreshNotifications({ silentToast: true });
     setDrawerOpen(false);
     setEditingProduct(null);
-    setFieldErrors({});
-    setFormError(null);
-  };
-
-  const handleSaveProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-
-    const nextErrors: {
-      title?: string;
-      price?: string;
-      imageUrl?: string;
-      description?: string;
-    } = {};
-
-    if (form.title.trim().length < 2) {
-      nextErrors.title = "Please enter a product title (at least 2 characters).";
-    }
-
-    const parsedPrice = Number(form.price);
-    if (!form.price.trim() || !Number.isFinite(parsedPrice) || parsedPrice < 1) {
-      nextErrors.price = "Please enter a valid price of at least ₹1.00.";
-    }
-
-    const trimmedUrl = form.imageUrl.trim();
-    if (trimmedUrl && !/^https?:\/\/.+/i.test(trimmedUrl)) {
-      nextErrors.imageUrl = "Image URL must start with http:// or https://.";
-    }
-
-    if (form.description.trim().length < 5) {
-      nextErrors.description =
-        "Please enter a product description (at least 5 characters).";
-    }
-
-    if (Object.keys(nextErrors).length > 0) {
-      setFieldErrors(nextErrors);
-      return;
-    }
-
-    setFieldErrors({});
-    setSaving(true);
-
-    const features = form.featuresText
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
-
-    const payload = {
-      title: form.title.trim(),
-      category: form.category,
-      price: parsedPrice,
-      badge: form.badge.trim(),
-      imageUrl: form.imageUrl.trim(),
-      description: form.description.trim(),
-      features,
-      inStock: form.inStock,
-    };
-
-    try {
-      const targetId = editingProduct?.id || editingProduct?._id;
-      const endpoint = targetId ? `/api/products/${targetId}` : "/api/products";
-      const method = targetId ? "PUT" : "POST";
-
-      const res = await fetch(endpoint, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Failed to save product.");
-      }
-
-      setLoading(true);
-      await loadProducts();
-      setDrawerOpen(false);
-      setEditingProduct(null);
-    } catch (err: unknown) {
-      setFormError(getErrorMessage(err, "Something went wrong while saving."));
-    } finally {
-      setSaving(false);
-    }
+    setLoading(true);
+    await loadProducts();
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteRequest || deleteRequest.ids.length === 0) return;
     setDeleting(true);
-    setPageError(null);
+    setBanner(null);
 
     try {
       const targetIds = deleteRequest.ids;
@@ -360,10 +249,22 @@ function AdminProductsContent() {
       const deletedSet = new Set(targetIds);
       setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)));
       setDeleteRequest(null);
+      const successMsg = data.message || "Product(s) deleted.";
+      setBanner({
+        type: "success",
+        message: successMsg,
+      });
+      appToast.success("Product deleted", successMsg);
+      void refreshNotifications({ silentToast: true });
       setLoading(true);
       await loadProducts();
     } catch (err: unknown) {
-      setPageError(getErrorMessage(err, "Failed to delete product(s)."));
+      const errMsg = getErrorMessage(err, "Failed to delete product(s).");
+      setBanner({
+        type: "error",
+        message: errMsg,
+      });
+      appToast.error("Delete failed", errMsg);
       setDeleteRequest(null);
     } finally {
       setDeleting(false);
@@ -449,18 +350,25 @@ function AdminProductsContent() {
         } satisfies AdminColumnMeta,
         cell: ({ row }) => {
           const product = row.original;
+          const primaryImg = product.images?.[0] || product.imageUrl;
+          const extraImagesCount = Math.max(0, (product.images?.length ?? 0) - 1);
           return (
             <div className="flex items-center gap-2.5 min-w-[240px]">
-              <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-center p-1 shrink-0 overflow-hidden">
-                {product.imageUrl ? (
+              <div className="relative w-10 h-10 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                {primaryImg ? (
                   <img
-                    src={product.imageUrl}
+                    src={primaryImg}
                     alt={product.title}
                     className="max-h-full max-w-full object-contain"
                   />
                 ) : (
                   <span className="text-xs font-bold text-blue-600">
                     {product.title.charAt(0)}
+                  </span>
+                )}
+                {extraImagesCount > 0 && (
+                  <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-slate-900/75 text-white text-[9px] font-bold leading-tight">
+                    +{extraImagesCount}
                   </span>
                 )}
               </div>
@@ -552,6 +460,11 @@ function AdminProductsContent() {
               ariaLabel={`Actions for ${product.title}`}
               items={[
                 {
+                  label: "Preview Card",
+                  onClick: () => setPreviewProduct(product),
+                  icon: <Eye className="w-3.5 h-3.5 text-slate-500" />,
+                },
+                {
                   label: "Edit Product",
                   onClick: () => openEditDrawer(product),
                   icon: <Edit2 className="w-3.5 h-3.5 text-slate-500" />,
@@ -612,6 +525,11 @@ function AdminProductsContent() {
         accessor: (row) => (row.inStock ? "Active" : "Out of Stock"),
       },
       { header: "Badge", accessor: (row) => row.badge || "" },
+      {
+        header: "Image URLs",
+        accessor: (row) =>
+          extractProductGalleryImages(row.images, row.imageUrl).join(" | "),
+      },
       { header: "Description", accessor: (row) => row.description },
       {
         header: "Added Date",
@@ -647,16 +565,16 @@ function AdminProductsContent() {
           <ExportCsvButton
             onExport={handleExportCsv}
             disabled={loading || pagination.totalCount === 0}
-            onError={(msg) => setPageError(msg)}
+            onError={(msg) => setBanner({ type: "error", message: msg })}
           />
         </div>
       </div>
 
-      {pageError && (
+      {banner && (
         <FormAlert
-          type="error"
-          message={pageError}
-          onDismiss={() => setPageError(null)}
+          type={banner.type}
+          message={banner.message}
+          onDismiss={() => setBanner(null)}
         />
       )}
 
@@ -746,184 +664,24 @@ function AdminProductsContent() {
         emptyDescription='No catalog items matched your search or category filter. Click "Add New Product" to create one.'
       />
 
-      {/* Slide-Over Drawer for Create / Edit Product */}
-      <SlideOverDrawer
+      {/* Slide-Over Drawer for Single/Bulk Create & Edit Product */}
+      <ProductFormDrawer
+        key={drawerSessionKey}
         isOpen={drawerOpen}
-        onClose={closeDrawer}
-        title={editingProduct ? "Edit Product" : "Add New Product"}
-        subtitle={
-          editingProduct
-            ? "Update product details in PostgreSQL catalog"
-            : "Create a new product in PostgreSQL catalog"
-        }
-        icon={<Package className="w-4 h-4" />}
-        maxWidth="lg"
-        disabledClose={saving}
-      >
-        <form
-          noValidate
-          onSubmit={handleSaveProduct}
-          className="p-6 space-y-4 text-xs"
-        >
-          {formError && <FormAlert message={formError} />}
+        editingProduct={editingProduct}
+        onClose={() => {
+          setDrawerOpen(false);
+          setEditingProduct(null);
+        }}
+        onSaved={handleSavedProducts}
+      />
 
-          <FormField
-            label="Product Title"
-            requiredMark
-            error={fieldErrors.title}
-          >
-            <input
-              type="text"
-              value={form.title}
-              onChange={(e) => {
-                setForm({ ...form, title: e.target.value });
-                if (fieldErrors.title) {
-                  setFieldErrors((prev) => ({ ...prev, title: undefined }));
-                }
-              }}
-              placeholder="e.g. ApexKey Studio Mechanical Keyboard"
-              className={getInputClassName(Boolean(fieldErrors.title))}
-            />
-          </FormField>
-
-          <div className="grid grid-cols-2 gap-4">
-            <FormField label="Category" requiredMark>
-              <FilterSelect
-                ariaLabel="Product category"
-                value={form.category}
-                fullWidth
-                onChange={(next) => setForm({ ...form, category: next })}
-                options={PRODUCT_CATEGORIES.map((cat) => ({
-                  value: cat,
-                  label: cat,
-                }))}
-              />
-            </FormField>
-
-            <FormField
-              label="Price (INR ₹)"
-              requiredMark
-              error={fieldErrors.price}
-            >
-              <input
-                type="number"
-                step="0.01"
-                value={form.price}
-                onChange={(e) => {
-                  setForm({ ...form, price: e.target.value });
-                  if (fieldErrors.price) {
-                    setFieldErrors((prev) => ({ ...prev, price: undefined }));
-                  }
-                }}
-                placeholder="499.00"
-                className={getInputClassName(Boolean(fieldErrors.price))}
-              />
-            </FormField>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <FormField label="Badge (Optional)">
-              <input
-                type="text"
-                value={form.badge}
-                onChange={(e) => setForm({ ...form, badge: e.target.value })}
-                placeholder="e.g. Bestseller"
-                className={getInputClassName(false)}
-              />
-            </FormField>
-
-            <div className="flex items-end pb-2">
-              <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                <Checkbox
-                  ariaLabel="Available in Stock"
-                  checked={form.inStock}
-                  onChange={(checked) => setForm({ ...form, inStock: checked })}
-                />
-                <span className="font-semibold text-slate-800">
-                  Available in Stock
-                </span>
-              </label>
-            </div>
-          </div>
-
-          <FormField label="Image URL" error={fieldErrors.imageUrl}>
-            <input
-              type="text"
-              value={form.imageUrl}
-              onChange={(e) => {
-                setForm({ ...form, imageUrl: e.target.value });
-                if (fieldErrors.imageUrl) {
-                  setFieldErrors((prev) => ({ ...prev, imageUrl: undefined }));
-                }
-              }}
-              placeholder="https://images.unsplash.com/..."
-              className={getInputClassName(Boolean(fieldErrors.imageUrl))}
-            />
-            {form.imageUrl && (
-              <div className="mt-2 h-24 w-full rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center p-2">
-                <img
-                  src={form.imageUrl}
-                  alt="Preview"
-                  className="max-h-full max-w-full object-contain"
-                />
-              </div>
-            )}
-          </FormField>
-
-          <FormField
-            label="Description"
-            requiredMark
-            error={fieldErrors.description}
-          >
-            <textarea
-              rows={3}
-              value={form.description}
-              onChange={(e) => {
-                setForm({ ...form, description: e.target.value });
-                if (fieldErrors.description) {
-                  setFieldErrors((prev) => ({
-                    ...prev,
-                    description: undefined,
-                  }));
-                }
-              }}
-              placeholder="Product overview and technical specs..."
-              className={getInputClassName(Boolean(fieldErrors.description))}
-            />
-          </FormField>
-
-          <FormField label="Key Features (One per line)">
-            <textarea
-              rows={3}
-              value={form.featuresText}
-              onChange={(e) =>
-                setForm({ ...form, featuresText: e.target.value })
-              }
-              placeholder={"Gasket mounted CNC aluminum\nTriple connectivity"}
-              className={getInputClassName(false)}
-            />
-          </FormField>
-
-          <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3 text-sm">
-            <button
-              type="button"
-              onClick={closeDrawer}
-              disabled={saving}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-60"
-            >
-              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{editingProduct ? "Save Changes" : "Create Product"}</span>
-            </button>
-          </div>
-        </form>
-      </SlideOverDrawer>
+      {/* Storefront Product Card Preview Drawer */}
+      <ProductPreviewDrawer
+        product={previewProduct}
+        onClose={() => setPreviewProduct(null)}
+        onEdit={(prod) => openEditDrawer(prod as AdminProductRow)}
+      />
 
       {/* Delete Confirmation Modal */}
       <ConfirmDialog
@@ -935,14 +693,10 @@ function AdminProductsContent() {
         }
         description={
           deleteRequest && deleteRequest.ids.length > 1
-            ? `This will permanently remove ${deleteRequest.ids.length} selected products from the catalog.`
+            ? "This will permanently remove the selected products from the catalog."
             : `This will remove "${deleteRequest?.title || "this product"}" from the store.`
         }
-        confirmLabel={
-          deleteRequest && deleteRequest.ids.length > 1
-            ? `Delete ${deleteRequest.ids.length}`
-            : "Delete"
-        }
+        confirmLabel="Delete"
         loading={deleting}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteRequest(null)}

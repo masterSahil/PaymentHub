@@ -27,6 +27,8 @@ import { FormAlert } from "@/components/ui/FormField";
 import { BooleanStatusBadge } from "@/components/ui/StatusBadge";
 import ExportCsvButton from "@/components/ui/ExportCsvButton";
 import { useAdminTableState } from "@/hooks/useAdminTableState";
+import { useToast } from "@/context/ToastContext";
+import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { downloadCsvFile } from "@/lib/csv";
 import { formatINR, formatShortDate, getErrorMessage } from "@/lib/utils";
 
@@ -125,6 +127,8 @@ function AdminCustomersContent() {
   const [statsLoaded, setStatsLoaded] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const appToast = useToast();
+  const { refreshNotifications } = useAdminNotifications();
 
   // Customer details drawer state
   const [selectedCustomer, setSelectedCustomer] =
@@ -262,15 +266,24 @@ function AdminCustomersContent() {
             ? { ...prev, isActive: updatedActive }
             : prev
         );
-      } catch (err: unknown) {
-        setPageError(
-          getErrorMessage(err, "Failed to update customer account status.")
+        appToast.success(
+          updatedActive ? "Customer activated" : "Customer deactivated",
+          data.message ||
+            `${customer.name} is now ${updatedActive ? "active" : "inactive"}.`
         );
+        void refreshNotifications({ silentToast: true });
+      } catch (err: unknown) {
+        const msg = getErrorMessage(
+          err,
+          "Failed to update customer account status."
+        );
+        setPageError(msg);
+        appToast.error("Status update failed", msg);
       } finally {
         setTogglingId(null);
       }
     },
-    [statusFilter]
+    [statusFilter, appToast, refreshNotifications]
   );
 
   const columns = useMemo<ColumnDef<AdminCustomerRow, unknown>[]>(

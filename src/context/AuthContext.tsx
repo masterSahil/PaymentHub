@@ -1,6 +1,15 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { usePathname, useRouter } from "next/navigation";
+import type { PermissionKey } from "@/lib/permissions";
 
 export interface AuthUser {
   id: string;
@@ -8,6 +17,9 @@ export interface AuthUser {
   name: string;
   email: string;
   role: "user" | "admin" | string;
+  roleId?: string | null;
+  roleName?: string | null;
+  permissions?: PermissionKey[];
 }
 
 interface AuthContextType {
@@ -15,48 +27,127 @@ interface AuthContextType {
   loading: boolean;
   setUser: React.Dispatch<React.SetStateAction<AuthUser | null>>;
   refreshAuth: () => Promise<void>;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const pathname = usePathname();
+  const router = useRouter();
+  const [user, setUserState] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refreshAuth = useCallback(async () => {
-    try {
-      const res = await fetch("/api/auth/me", { cache: "no-store" });
-      const data = await res.json();
-      setUser(data.user || null);
-    } catch (err) {
-      console.error("[AuthContext Fetch Error]", err);
-      setUser(null);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const userRef = useRef<AuthUser | null>(null);
+  const pathnameRef = useRef<string | null>(pathname);
+  const requestIdRef = useRef(0);
+  const inFlightRef = useRef<{ id: number; promise: Promise<void> } | null>(
+    null
+  );
 
   useEffect(() => {
-    let active = true;
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((data) => {
-        if (active) setUser(data.user || null);
-      })
-      .catch((err) => {
-        console.error("[AuthContext Fetch Error]", err);
-        if (active) setUser(null);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+    pathnameRef.current = pathname;
+  }, [pathname]);
+
+  const setUser: React.Dispatch<React.SetStateAction<AuthUser | null>> =
+    useCallback((value) => {
+      requestIdRef.current += 1;
+      inFlightRef.current = null;
+      setUserState((prev) => {
+        const next = typeof value === "function" ? value(prev) : value;
+        userRef.current = next;
+        return next;
       });
-    return () => {
-      active = false;
+    }, []);
+
+  const refreshAuth = useCallback(async () => {
+    if (inFlightRef.current) {
+      return inFlightRef.current.promise;
+    }
+
+    const requestId = ++requestIdRef.current;
+    const promise = (async () => {
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (!res.ok) {
+          throw new Error("Failed to verify session.");
+        }
+        const data = await res.json();
+        if (requestId !== requestIdRef.current) return;
+
+        const nextUser: AuthUser | null = data.user || null;
+        userRef.current = nextUser;
+        setUserState(nextUser);
+
+        if (!nextUser && data.reason === "deactivated") {
+          const onDeactivatedLogin =
+            pathnameRef.current === "/login" &&
+            typeof window !== "undefined" &&
+            window.location.search.includes("reason=deactivated");
+
+          if (!onDeactivatedLogin) {
+            router.replace("/login?reason=deactivated");
+            router.refresh();
+          }
+        }
+      } catch (err) {
+        console.error("[AuthContext Fetch Error]", err);
+        if (requestId === requestIdRef.current) {
+          userRef.current = null;
+          setUserState(null);
+        }
+      } finally {
+        if (requestId === requestIdRef.current) {
+          setLoading(false);
+        }
+        if (inFlightRef.current?.id === requestId) {
+          inFlightRef.current = null;
+        }
+      }
+    })();
+
+    inFlightRef.current = { id: requestId, promise };
+    return promise;
+  }, [router]);
+
+  // Verify session on mount and on every client route transition
+  useEffect(() => {
+    void refreshAuth();
+  }, [pathname, refreshAuth]);
+
+  // Re-verify active sessions when returning to this tab or window
+  useEffect(() => {
+    const handleVisibilityOrFocus = () => {
+      if (!userRef.current) return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      void refreshAuth();
     };
-  }, []);
+
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
+  }, [refreshAuth]);
+
+  const logout = useCallback(async () => {
+    const res = await fetch("/api/auth/logout", { method: "POST" });
+    if (!res.ok) {
+      throw new Error("Failed to log out.");
+    }
+    setUser(null);
+  }, [setUser]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, setUser, refreshAuth }}>
+    <AuthContext.Provider
+      value={{ user, loading, setUser, refreshAuth, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

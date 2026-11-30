@@ -1,18 +1,28 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { useToast } from "@/context/ToastContext";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
-import { getErrorMessage } from "@/lib/utils";
-import { User, Mail, Lock, Loader2 } from "lucide-react";
+import PasswordInput from "@/components/ui/PasswordInput";
+import { BrandLogoMark } from "@/components/BrandLogo";
+import {
+  buildErrorPageUrl,
+  getErrorMessage,
+  isValidEmail,
+  sanitizeRedirectPath,
+} from "@/lib/utils";
+import { User, Mail, Lock, Loader2, ShoppingBag } from "lucide-react";
 
-export default function RegisterPage() {
+function RegisterContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { setUser } = useAuth();
+  const toast = useToast();
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(searchParams.get("email") || "");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{
@@ -22,6 +32,10 @@ export default function RegisterPage() {
   }>({});
   const [error, setError] = useState<string | null>(null);
 
+  const rawRedirect = searchParams.get("redirect");
+  const redirectTarget = rawRedirect ? sanitizeRedirectPath(rawRedirect) : null;
+  const isCheckoutRedirect = redirectTarget === "/checkout";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -30,7 +44,7 @@ export default function RegisterPage() {
     if (name.trim().length < 2) {
       nextErrors.name = "Please enter your full name (at least 2 characters).";
     }
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    if (!email.trim() || !isValidEmail(email)) {
       nextErrors.email = "Please enter a valid email address.";
     }
     if (password.length < 6) {
@@ -53,6 +67,24 @@ export default function RegisterPage() {
       });
 
       const data = await res.json();
+      if (res.status >= 500) {
+        const errMessage = getErrorMessage(
+          data.error,
+          "Unable to create your account right now due to a server error."
+        );
+        toast.error("Service error", errMessage);
+        router.push(
+          buildErrorPageUrl({
+            status: res.status,
+            title: "Registration Temporarily Unavailable",
+            message: errMessage,
+            back: redirectTarget
+              ? `/register?redirect=${encodeURIComponent(redirectTarget)}`
+              : "/register",
+          })
+        );
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || "Registration failed.");
       }
@@ -61,10 +93,16 @@ export default function RegisterPage() {
         setUser(data.user);
       }
 
-      router.push("/");
+      toast.success(
+        "Account created",
+        `Welcome to PaymentHub, ${data.user?.name || name}!`
+      );
+      router.push(redirectTarget || "/");
       router.refresh();
     } catch (err: unknown) {
-      setError(getErrorMessage(err, "Registration failed."));
+      const msg = getErrorMessage(err, "Registration failed.");
+      setError(msg);
+      toast.error("Registration failed", msg);
     } finally {
       setLoading(false);
     }
@@ -75,13 +113,20 @@ export default function RegisterPage() {
       <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-8 shadow-xs">
         <div className="text-center mb-6">
           <div className="h-10 w-10 rounded-xl bg-blue-600 mx-auto flex items-center justify-center text-white mb-3 shadow-xs">
-            <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-              <path d="M12 2L2 22h4.5l2.5-5.5h6l2.5 5.5H22L12 2zm0 6.5l2 4.5h-4l2-4.5z" />
-            </svg>
+            <BrandLogoMark className="w-5 h-5" />
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">Create ApexVault Account</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Create PaymentHub Account</h1>
           <p className="text-sm text-slate-500 mt-1">Ready for lightning-fast purchases</p>
         </div>
+
+        {isCheckoutRedirect && !error && (
+          <div className="mb-4 p-3 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-800 text-xs font-medium flex items-center gap-2">
+            <ShoppingBag className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>
+              Create an account to complete your checkout and keep your receipts.
+            </span>
+          </div>
+        )}
 
         {error && (
           <div className="mb-4">
@@ -127,21 +172,19 @@ export default function RegisterPage() {
           </FormField>
 
           <FormField label="Password" error={fieldErrors.password}>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (fieldErrors.password) {
-                    setFieldErrors((prev) => ({ ...prev, password: undefined }));
-                  }
-                }}
-                placeholder="Minimum 6 characters"
-                className={getInputClassName(Boolean(fieldErrors.password), "pl-9")}
-              />
-            </div>
+            <PasswordInput
+              value={password}
+              autoComplete="new-password"
+              hasError={Boolean(fieldErrors.password)}
+              leftIcon={<Lock className="w-4 h-4 text-slate-400" />}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (fieldErrors.password) {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                }
+              }}
+              placeholder="Minimum 6 characters"
+            />
           </FormField>
 
           <button
@@ -155,11 +198,30 @@ export default function RegisterPage() {
 
         <div className="text-center mt-6 text-sm text-slate-500">
           Already have an account?{" "}
-          <Link href="/login" className="font-semibold text-blue-600 hover:underline">
+          <Link
+            href={
+              redirectTarget
+                ? `/login?redirect=${encodeURIComponent(redirectTarget)}`
+                : "/login"
+            }
+            className="font-semibold text-blue-600 hover:underline"
+          >
             Sign in
           </Link>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-[calc(100vh-12rem)] flex items-center justify-center p-4" />
+      }
+    >
+      <RegisterContent />
+    </Suspense>
   );
 }

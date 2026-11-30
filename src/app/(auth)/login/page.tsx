@@ -1,16 +1,28 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { useToast } from "@/context/ToastContext";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
-import { getErrorMessage } from "@/lib/utils";
-import { Lock, Mail, ArrowRight, Loader2 } from "lucide-react";
+import PasswordInput from "@/components/ui/PasswordInput";
+import { BrandLogoMark } from "@/components/BrandLogo";
+import { ACCOUNT_DEACTIVATED_MESSAGE } from "@/lib/constants";
+import { isAdminPortalUser } from "@/lib/permissions";
+import {
+  buildErrorPageUrl,
+  getErrorMessage,
+  isValidEmail,
+  sanitizeRedirectPath,
+} from "@/lib/utils";
+import { Lock, Mail, ArrowRight, Loader2, ShoppingBag } from "lucide-react";
 
-export default function LoginPage() {
+function LoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { setUser } = useAuth();
+  const toast = useToast();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -19,20 +31,35 @@ export default function LoginPage() {
     password?: string;
   }>({});
   const [error, setError] = useState<string | null>(null);
+  const [dismissedDeactivatedNotice, setDismissedDeactivatedNotice] =
+    useState(false);
+
+  const rawRedirect = searchParams.get("redirect");
+  const redirectTarget = rawRedirect ? sanitizeRedirectPath(rawRedirect) : null;
+  const isCheckoutRedirect = redirectTarget === "/checkout";
+
+  const isDeactivatedRedirect = searchParams.get("reason") === "deactivated";
+  const displayedError =
+    error ??
+    (isDeactivatedRedirect && !dismissedDeactivatedNotice
+      ? ACCOUNT_DEACTIVATED_MESSAGE
+      : null);
 
   const handleFill = (userEmail: string, userPass: string) => {
     setEmail(userEmail);
     setPassword(userPass);
     setFieldErrors({});
     setError(null);
+    setDismissedDeactivatedNotice(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setDismissedDeactivatedNotice(true);
 
     const nextErrors: { email?: string; password?: string } = {};
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    if (!email.trim() || !isValidEmail(email)) {
       nextErrors.email = "Please enter a valid email address.";
     }
     if (!password) {
@@ -54,6 +81,24 @@ export default function LoginPage() {
       });
 
       const data = await res.json();
+      if (res.status >= 500) {
+        const errMessage = getErrorMessage(
+          data.error,
+          "Unable to sign in right now due to a server error."
+        );
+        toast.error("Service error", errMessage);
+        router.push(
+          buildErrorPageUrl({
+            status: res.status,
+            title: "Sign In Temporarily Unavailable",
+            message: errMessage,
+            back: redirectTarget
+              ? `/login?redirect=${encodeURIComponent(redirectTarget)}`
+              : "/login",
+          })
+        );
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || "Login failed.");
       }
@@ -62,14 +107,20 @@ export default function LoginPage() {
         setUser(data.user);
       }
 
-      if (data.user?.role === "admin") {
+      toast.success("Welcome back", `Signed in as ${data.user?.name || email}.`);
+
+      if (redirectTarget && (!isAdminPortalUser(data.user) || !redirectTarget.startsWith("/admin"))) {
+        router.push(redirectTarget);
+      } else if (data.user && isAdminPortalUser(data.user)) {
         router.push("/admin");
       } else {
         router.push("/");
       }
       router.refresh();
     } catch (err: unknown) {
-      setError(getErrorMessage(err, "Login failed."));
+      const msg = getErrorMessage(err, "Login failed.");
+      setError(msg);
+      toast.error("Sign in failed", msg);
     } finally {
       setLoading(false);
     }
@@ -80,11 +131,9 @@ export default function LoginPage() {
       <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-8 shadow-xs">
         <div className="text-center mb-6">
           <div className="h-10 w-10 rounded-xl bg-blue-600 mx-auto flex items-center justify-center text-white mb-3 shadow-xs">
-            <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-              <path d="M12 2L2 22h4.5l2.5-5.5h6l2.5 5.5H22L12 2zm0 6.5l2 4.5h-4l2-4.5z" />
-            </svg>
+            <BrandLogoMark className="w-5 h-5" />
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">Sign In to ApexVault</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Sign In to PaymentHub</h1>
           <p className="text-sm text-slate-500 mt-1">Access your purchases, invoices, and receipts</p>
         </div>
 
@@ -111,9 +160,24 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {error && (
+        {isCheckoutRedirect && !displayedError && (
+          <div className="mb-4 p-3 rounded-xl bg-blue-50 border border-blue-200/80 text-blue-800 text-xs font-medium flex items-center gap-2">
+            <ShoppingBag className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>
+              Sign in to continue your checkout — your cart is saved and you&apos;ll return straight to payment.
+            </span>
+          </div>
+        )}
+
+        {displayedError && (
           <div className="mb-4">
-            <FormAlert message={error} />
+            <FormAlert
+              message={displayedError}
+              onDismiss={() => {
+                setError(null);
+                setDismissedDeactivatedNotice(true);
+              }}
+            />
           </div>
         )}
 
@@ -137,21 +201,19 @@ export default function LoginPage() {
           </FormField>
 
           <FormField label="Password" error={fieldErrors.password}>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (fieldErrors.password) {
-                    setFieldErrors((prev) => ({ ...prev, password: undefined }));
-                  }
-                }}
-                placeholder="••••••••"
-                className={getInputClassName(Boolean(fieldErrors.password), "pl-9")}
-              />
-            </div>
+            <PasswordInput
+              value={password}
+              autoComplete="current-password"
+              hasError={Boolean(fieldErrors.password)}
+              leftIcon={<Lock className="w-4 h-4 text-slate-400" />}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (fieldErrors.password) {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                }
+              }}
+              placeholder="••••••••"
+            />
           </FormField>
 
           <button
@@ -172,11 +234,30 @@ export default function LoginPage() {
 
         <div className="text-center mt-6 text-xs text-slate-500">
           Don&apos;t have an account?{" "}
-          <Link href="/register" className="font-semibold text-blue-600 hover:underline">
+          <Link
+            href={
+              redirectTarget
+                ? `/register?redirect=${encodeURIComponent(redirectTarget)}`
+                : "/register"
+            }
+            className="font-semibold text-blue-600 hover:underline"
+          >
             Register here
           </Link>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-[calc(100vh-12rem)] flex items-center justify-center p-4" />
+      }
+    >
+      <LoginContent />
+    </Suspense>
   );
 }

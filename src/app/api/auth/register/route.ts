@@ -1,16 +1,40 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { setAuthCookie, signToken } from "@/lib/auth";
-import { getErrorMessage } from "@/lib/utils";
+import {
+  claimGuestOrdersForUser,
+  setAuthCookie,
+  signToken,
+} from "@/lib/auth";
+import { recordActivity } from "@/lib/activity";
+import { PERMISSIONS } from "@/lib/permissions";
+import { getErrorMessage, isValidEmail } from "@/lib/utils";
 
 export async function POST(req: NextRequest) {
   try {
-    const { name, email, password } = await req.json();
+    const body = await req.json();
+    const name = typeof body?.name === "string" ? body.name.trim() : "";
+    const email = typeof body?.email === "string" ? body.email : "";
+    const password = typeof body?.password === "string" ? body.password : "";
 
-    if (!name || !email || !password) {
+    if (!name || !email.trim() || !password) {
       return NextResponse.json(
         { error: "Please provide name, email, and password." },
+        { status: 400 }
+      );
+    }
+
+    if (name.length < 2) {
+      return NextResponse.json(
+        { error: "Please enter your full name (at least 2 characters)." },
+        { status: 400 }
+      );
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+    if (!isValidEmail(normalizedEmail)) {
+      return NextResponse.json(
+        { error: "Please enter a valid email address." },
         { status: 400 }
       );
     }
@@ -22,7 +46,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const normalizedEmail = email.toLowerCase().trim();
     const existing = await prisma.user.findUnique({
       where: { email: normalizedEmail },
     });
@@ -37,7 +60,7 @@ export async function POST(req: NextRequest) {
     const hashedPassword = await bcrypt.hash(password, 10);
     const newUser = await prisma.user.create({
       data: {
-        name: name.trim(),
+        name,
         email: normalizedEmail,
         password: hashedPassword,
         role: "user",
@@ -48,7 +71,32 @@ export async function POST(req: NextRequest) {
       userId: newUser.id,
       email: newUser.email,
       name: newUser.name,
-      role: newUser.role as "user" | "admin",
+      role: newUser.role,
+    });
+
+    await claimGuestOrdersForUser(newUser.id, newUser.email);
+
+    await recordActivity({
+      req,
+      actor: {
+        id: newUser.id,
+        name: newUser.name,
+        email: newUser.email,
+        role: newUser.role,
+      },
+      action: "user.registered",
+      category: "user",
+      entityType: "User",
+      entityId: newUser.id,
+      entityLabel: newUser.email,
+      summary: `New customer ${newUser.name} (${newUser.email}) registered.`,
+      notification: {
+        type: "success",
+        title: "New User Registered",
+        message: `${newUser.name} (${newUser.email}) created a new account.`,
+        href: "/admin/users",
+        requiredPermission: PERMISSIONS.USERS_READ,
+      },
     });
 
     const response = NextResponse.json({
@@ -59,6 +107,7 @@ export async function POST(req: NextRequest) {
         name: newUser.name,
         email: newUser.email,
         role: newUser.role,
+        permissions: [],
       },
     });
 
