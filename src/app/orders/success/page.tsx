@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { CardSkeleton } from "@/components/Skeletons";
 import type { ReceiptData } from "@/components/ReceiptView";
+import CopyButton from "@/components/ui/CopyButton";
 import { Check, Download, UserPlus } from "lucide-react";
 
 function SuccessContent() {
@@ -76,9 +77,14 @@ function SuccessContent() {
 
         {/* Order Details box matching screenshot */}
         <div className="bg-slate-50/80 rounded-2xl border border-slate-200/80 p-4 text-sm space-y-3 text-left">
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center gap-2">
             <span className="text-slate-500">Order Reference</span>
-            <span className="font-bold text-slate-900">{orderRef}</span>
+            <span className="inline-flex items-center gap-1 font-bold text-slate-900">
+              <span>{orderRef}</span>
+              {orderRef !== "—" && (
+                <CopyButton value={orderRef} label="Invoice number" />
+              )}
+            </span>
           </div>
           <div className="flex justify-between items-center">
             <span className="text-slate-500">Amount Paid</span>

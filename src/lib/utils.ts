@@ -16,20 +16,65 @@ export function formatINR(amount: number): string {
 
 export function formatDate(dateStringOrDate: string | Date): string {
   const d = new Date(dateStringOrDate);
-  return d.toLocaleDateString("en-US", {
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("en-US", {
     year: "numeric",
     month: "short",
     day: "numeric",
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
+    hour12: true,
   });
+}
+
+export function formatTime12h(dateStringOrDate: string | Date): string {
+  const d = new Date(dateStringOrDate);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+export function formatDateParts(dateStringOrDate: string | Date): {
+  date: string;
+  time: string;
+  full: string;
+} {
+  const d = new Date(dateStringOrDate);
+  if (Number.isNaN(d.getTime())) {
+    return { date: "—", time: "", full: "—" };
+  }
+  return {
+    date: d.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }),
+    time: d.toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }),
+    full: d.toLocaleString("en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }),
+  };
 }
 
 export function formatShortDate(
   dateStringOrDate: string | Date,
   locale: "en-US" | "en-IN" = "en-US"
 ): string {
-  return new Date(dateStringOrDate).toLocaleDateString(locale, {
+  const d = new Date(dateStringOrDate);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString(locale, {
     month: "short",
     day: "numeric",
     year: "numeric",

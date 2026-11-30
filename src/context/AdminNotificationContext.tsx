@@ -86,7 +86,7 @@ export function AdminNotificationProvider({
 
       const promise = (async () => {
         try {
-          const res = await fetch("/api/admin/notifications?limit=12", {
+          const res = await fetch("/api/admin/notifications?limit=5", {
             cache: "no-store",
           });
           if (!res.ok) return;

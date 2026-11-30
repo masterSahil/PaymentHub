@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   buildPaginationResult,
+  parseDateRangeFilter,
   parsePaginationParams,
   parseSortKey,
   parseSortOrder,
@@ -65,10 +66,14 @@ export async function GET(req: NextRequest) {
       "createdAt"
     );
     const sortOrder = parseSortOrder(searchParams.get("sortOrder"));
+    const dateFilter = parseDateRangeFilter(searchParams);
 
     const conditions: Prisma.RefundWhereInput[] = [];
     if (statusFilter && statusFilter !== "all") {
       conditions.push({ status: statusFilter });
+    }
+    if (dateFilter) {
+      conditions.push({ createdAt: dateFilter });
     }
     if (search) {
       conditions.push({
@@ -144,6 +149,7 @@ export async function GET(req: NextRequest) {
             refundedAmount: true,
             status: true,
             razorpayPaymentId: true,
+            paymentDetails: true,
             user: true,
             product: true,
             refunds: {

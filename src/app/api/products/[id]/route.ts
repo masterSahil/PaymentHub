@@ -39,7 +39,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requirePermission(PERMISSIONS.PRODUCTS_WRITE);
+    const auth = await requirePermission(PERMISSIONS.PRODUCTS_EDIT);
     if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await params;

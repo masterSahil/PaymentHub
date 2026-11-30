@@ -16,6 +16,8 @@ import {
   useAdminNotifications,
   type AdminNotificationItem,
 } from "@/context/AdminNotificationContext";
+import { useAuth } from "@/context/AuthContext";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 
 function formatRelativeTime(dateString: string): string {
   const diffMs = Date.now() - new Date(dateString).getTime();
@@ -59,6 +61,11 @@ function getNotificationStyle(type: string) {
 
 export default function NotificationBell() {
   const router = useRouter();
+  const { user } = useAuth();
+  const canManageNotifications = hasPermission(
+    user?.permissions,
+    PERMISSIONS.NOTIFICATIONS_MANAGE
+  );
   const {
     notifications,
     unreadCount,
@@ -105,13 +112,15 @@ export default function NotificationBell() {
 
   const handleItemClick = async (item: AdminNotificationItem) => {
     setOpen(false);
-    if (!item.isRead) {
+    if (canManageNotifications && !item.isRead) {
       await markAsRead(item.id);
     }
     if (item.href) {
       router.push(item.href);
     }
   };
+
+  const latestNotifications = notifications.slice(0, 5);
 
   return (
     <div className="relative" ref={containerRef}>
@@ -143,7 +152,7 @@ export default function NotificationBell() {
                 </span>
               )}
             </div>
-            {unreadCount > 0 && (
+            {canManageNotifications && unreadCount > 0 && (
               <button
                 type="button"
                 onClick={() => void markAllAsRead()}
@@ -155,13 +164,13 @@ export default function NotificationBell() {
             )}
           </div>
 
-          <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
-            {notifications.length === 0 ? (
+          <div className="divide-y divide-slate-100">
+            {latestNotifications.length === 0 ? (
               <div className="px-4 py-10 text-center text-sm text-slate-400">
                 No notifications yet.
               </div>
             ) : (
-              notifications.map((item) => {
+              latestNotifications.map((item) => {
                 const { iconBg, Icon } = getNotificationStyle(item.type);
                 return (
                   <button

@@ -14,8 +14,10 @@ import {
   ACCOUNT_DEACTIVATED_MESSAGE,
 } from "@/lib/constants";
 import {
+  isAdminPortalUser,
   PERMISSIONS,
   resolveEffectivePermissions,
+  resolveRoleDisplayName,
 } from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
@@ -124,8 +126,11 @@ export async function POST(req: NextRequest) {
       rolePermissions: user.assignedRole?.permissions,
       directPermissions: user.permissions,
     });
-    const roleName =
-      user.assignedRole?.name ?? (user.role === "admin" ? "Super Admin" : null);
+    const roleName = resolveRoleDisplayName({
+      role: user.role,
+      roleId: user.roleId,
+      assignedRoleName: user.assignedRole?.name,
+    });
 
     const token = signToken({
       userId: user.id,
@@ -138,7 +143,11 @@ export async function POST(req: NextRequest) {
 
     await claimGuestOrdersForUser(user.id, user.email);
 
-    const isAdminActor = user.role === "admin" || effectivePermissions.length > 0;
+    const isAdminActor = isAdminPortalUser({
+      role: user.role,
+      roleId: user.roleId,
+      permissions: effectivePermissions,
+    });
     await recordActivity({
       req,
       actor: {

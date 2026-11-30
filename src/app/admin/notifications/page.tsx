@@ -18,13 +18,17 @@ import AdminStatCard from "@/components/ui/AdminStatCard";
 import AdminPagination from "@/components/ui/AdminPagination";
 import SearchInput from "@/components/ui/SearchInput";
 import FilterSelect from "@/components/ui/FilterSelect";
+import RefreshButton from "@/components/ui/RefreshButton";
 import { FormAlert } from "@/components/ui/FormField";
 import {
   useAdminNotifications,
   type AdminNotificationItem,
 } from "@/context/AdminNotificationContext";
+import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { DEFAULT_ADMIN_PAGE_LIMIT } from "@/lib/constants";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { formatDate, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +47,7 @@ const CATEGORY_OPTIONS = [
   { value: "order", label: "Orders" },
   { value: "refund", label: "Refunds" },
   { value: "reconciliation", label: "Reconciliation" },
+  { value: "team", label: "Team & Roles" },
 ];
 
 function getTypeMeta(type: string) {
@@ -71,6 +76,11 @@ function getTypeMeta(type: string) {
 }
 
 export default function AdminNotificationsPage() {
+  const { user } = useAuth();
+  const canManageNotifications = hasPermission(
+    user?.permissions,
+    PERMISSIONS.NOTIFICATIONS_MANAGE
+  );
   const { unreadCount, markAsRead, markAllAsRead, refreshNotifications } =
     useAdminNotifications();
   const toast = useToast();
@@ -90,8 +100,18 @@ export default function AdminNotificationsPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleRefresh = () => {
+    if (refreshing || loading) return;
+    setItems([]);
+    setRefreshing(true);
+    setLoading(true);
+    setRefreshKey((prev) => prev + 1);
+  };
 
   useEffect(() => {
     const trimmed = search.trim();
@@ -105,7 +125,8 @@ export default function AdminNotificationsPage() {
   }, [search, debouncedSearch]);
 
   useEffect(() => {
-    let cancelled = false;
+    void refreshKey;
+    const controller = new AbortController();
     const params = new URLSearchParams({
       page: String(page),
       limit: String(limit),
@@ -114,18 +135,20 @@ export default function AdminNotificationsPage() {
       ...(debouncedSearch ? { search: debouncedSearch } : {}),
     });
 
-    fetch(`/api/admin/notifications?${params.toString()}`, {
-      cache: "no-store",
+    fetchJsonWithTimeout<{
+      success?: boolean;
+      error?: string;
+      notifications?: AdminNotificationItem[];
+      totalAllCount?: number;
+      pagination?: typeof pagination;
+    }>(`/api/admin/notifications?${params.toString()}`, {
+      signal: controller.signal,
     })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok || !data.success) {
+      .then(({ ok, data }) => {
+        if (!ok || !data.success) {
           throw new Error(data.error || "Failed to load notifications.");
         }
-        return data;
-      })
-      .then((data) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setError(null);
         setItems(Array.isArray(data.notifications) ? data.notifications : []);
         setTotalAllCount(Number(data.totalAllCount ?? 0));
@@ -133,18 +156,22 @@ export default function AdminNotificationsPage() {
         setLoadedOnce(true);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
+        if (controller.signal.aborted && isAbortError(err)) return;
+        if (!controller.signal.aborted) {
           setError(getErrorMessage(err, "Failed to load notifications."));
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [page, limit, statusFilter, categoryFilter, debouncedSearch]);
+  }, [refreshKey, page, limit, statusFilter, categoryFilter, debouncedSearch]);
 
   const handleMarkOne = async (id: string) => {
     await markAsRead(id);
@@ -183,15 +210,17 @@ export default function AdminNotificationsPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleMarkAll()}
-          disabled={unreadCount === 0}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed shadow-xs"
-        >
-          <CheckCheck className="w-4 h-4" />
-          <span>Mark all as read</span>
-        </button>
+        {canManageNotifications && (
+          <button
+            type="button"
+            onClick={() => void handleMarkAll()}
+            disabled={unreadCount === 0}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed shadow-xs"
+          >
+            <CheckCheck className="w-4 h-4" />
+            <span>Mark all as read</span>
+          </button>
+        )}
       </div>
 
       {error && <FormAlert message={error} onDismiss={() => setError(null)} />}
@@ -249,6 +278,15 @@ export default function AdminNotificationsPage() {
               }}
               options={CATEGORY_OPTIONS}
               ariaLabel="Filter by category"
+            />
+          </div>
+          <div className="lg:ml-auto flex items-center justify-end">
+            <RefreshButton
+              refreshing={refreshing}
+              disabled={loading}
+              onClick={handleRefresh}
+              ariaLabel="Refresh notifications"
+              title="Refresh notifications"
             />
           </div>
         </div>
@@ -314,7 +352,7 @@ export default function AdminNotificationsPage() {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                    {!item.isRead && (
+                    {canManageNotifications && !item.isRead && (
                       <button
                         type="button"
                         onClick={() => void handleMarkOne(item.id)}
@@ -328,7 +366,9 @@ export default function AdminNotificationsPage() {
                       <Link
                         href={item.href}
                         onClick={() => {
-                          if (!item.isRead) void handleMarkOne(item.id);
+                          if (canManageNotifications && !item.isRead) {
+                            void handleMarkOne(item.id);
+                          }
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors"
                       >

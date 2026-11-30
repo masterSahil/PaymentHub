@@ -5,6 +5,7 @@ import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import ImageCarousel from "@/components/ui/ImageCarousel";
+import { isAdminPortalUser } from "@/lib/permissions";
 import { extractProductGalleryImages } from "@/lib/product-images";
 import { Plus, Minus, ShoppingBag } from "lucide-react";
 
@@ -34,7 +35,7 @@ export default function ProductCard({
   const { cart, addToCart, updateQuantity } = useCart();
   const { user } = useAuth();
   const toast = useToast();
-  const isAdmin = !previewMode && user?.role === "admin";
+  const isAdmin = !previewMode && Boolean(user && isAdminPortalUser(user));
   const productId = product.id || product._id || product.slug;
   const galleryImages = useMemo(
     () => extractProductGalleryImages(product.images, product.imageUrl),

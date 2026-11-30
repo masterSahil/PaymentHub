@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   buildPaginationResult,
+  parseDateRangeFilter,
   parsePaginationParams,
   parseSortKey,
   parseSortOrder,
@@ -57,10 +58,14 @@ export async function GET(req: NextRequest) {
       "createdAt"
     );
     const sortOrder = parseSortOrder(sp.get("sortOrder"));
+    const dateFilter = parseDateRangeFilter(sp);
 
     const conditions: Prisma.ProductWhereInput[] = [];
     if (category && category.toLowerCase() !== "all") {
       conditions.push({ category: { equals: category, mode: "insensitive" } });
+    }
+    if (dateFilter) {
+      conditions.push({ createdAt: dateFilter });
     }
     if (search) {
       conditions.push({
@@ -208,7 +213,7 @@ function validateAndNormalizeProductInput(
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await requirePermission(PERMISSIONS.PRODUCTS_WRITE);
+    const auth = await requirePermission(PERMISSIONS.PRODUCTS_CREATE);
     if (auth.errorResponse) return auth.errorResponse;
 
     const body: unknown = await req.json();

@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   buildPaginationResult,
+  parseDateRangeFilter,
   parsePaginationParams,
   parseSortKey,
   parseSortOrder,
@@ -69,12 +70,14 @@ export async function GET(req: NextRequest) {
       "createdAt"
     );
     const sortOrder = parseSortOrder(searchParams.get("sortOrder"));
+    const dateFilter = parseDateRangeFilter(searchParams);
 
     // Only include customer accounts (exclude admin roles)
     const where: Prisma.UserWhereInput = {
       role: "user",
       ...(statusFilter === "active" ? { isActive: true } : {}),
       ...(statusFilter === "inactive" ? { isActive: false } : {}),
+      ...(dateFilter ? { createdAt: dateFilter } : {}),
       ...(search
         ? {
             OR: [

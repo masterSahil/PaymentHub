@@ -27,6 +27,7 @@ export const AUDIT_CATEGORY_OPTIONS = [
   { value: "order", label: "Orders" },
   { value: "refund", label: "Refunds" },
   { value: "reconciliation", label: "Reconciliation" },
+  { value: "team", label: "Team & Roles" },
 ];
 
 export const AUDIT_STATUS_OPTIONS = [
@@ -49,6 +50,7 @@ export const AUDIT_CATEGORY_BADGE_CLASS: Record<string, string> = {
   order: "bg-emerald-50 text-emerald-700 border-emerald-200",
   refund: "bg-amber-50 text-amber-700 border-amber-200",
   reconciliation: "bg-slate-100 text-slate-700 border-slate-200",
+  team: "bg-blue-50 text-blue-700 border-blue-200",
   system: "bg-slate-100 text-slate-700 border-slate-200",
 };
 
@@ -151,10 +153,35 @@ const ACTION_INFO_MAP: Record<string, { title: string; subtitle: string }> = {
     title: "Batch Payment Reconciliation",
     subtitle: "Pending orders and refunds synced with the gateway.",
   },
+  "role.created": {
+    title: "RBAC Role Created",
+    subtitle: "A new admin role with granular module permissions was created.",
+  },
+  "role.updated": {
+    title: "RBAC Role Updated",
+    subtitle: "Role name, description, or permission set was updated.",
+  },
+  "role.deleted": {
+    title: "RBAC Role Deleted",
+    subtitle: "An unused admin role was removed.",
+  },
+  "team_member.created": {
+    title: "Admin Team Member Created",
+    subtitle: "A new admin team account was provisioned with an assigned role.",
+  },
+  "team_member.updated": {
+    title: "Admin Team Member Updated",
+    subtitle: "Team member details, status, or role assignment was changed.",
+  },
+  "team_member.deleted": {
+    title: "Admin Team Member Removed",
+    subtitle: "An admin team account was deleted.",
+  },
 };
 
 const ROLE_LABELS: Record<string, string> = {
-  admin: "Administrator",
+  admin: "Super Administrator",
+  staff: "Admin Team Member",
   customer: "Registered Customer",
   guest: "Guest Customer",
   system: "Automated System",

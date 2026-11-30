@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, X } from "lucide-react";
 
 export interface FilterSelectOption {
   value: string;
@@ -19,6 +19,7 @@ interface FilterSelectProps {
   disabled?: boolean;
   fullWidth?: boolean;
   compact?: boolean;
+  clearValue?: string;
   className?: string;
   menuMinWidth?: number;
 }
@@ -34,6 +35,7 @@ export default function FilterSelect({
   disabled = false,
   fullWidth = false,
   compact = false,
+  clearValue,
   className = "",
   menuMinWidth,
 }: FilterSelectProps) {
@@ -123,11 +125,34 @@ export default function FilterSelect({
     setOpen(true);
   };
 
+  const resolvedClearValue =
+    clearValue !== undefined
+      ? clearValue
+      : !compact && !fullWidth
+      ? options.find((opt) => opt.value === "all" || opt.value === "All")?.value
+      : undefined;
+
+  const isFilterActive =
+    resolvedClearValue !== undefined && value !== resolvedClearValue;
+
+  const handleClear = (e?: React.MouseEvent | React.KeyboardEvent) => {
+    e?.stopPropagation();
+    if (resolvedClearValue === undefined || disabled) return;
+    setOpen(false);
+    onChange(resolvedClearValue);
+  };
+
   const triggerSizeClasses = compact
     ? "w-full justify-between h-8 px-2.5 gap-1.5 rounded-lg bg-white hover:bg-slate-50 font-semibold tabular-nums text-xs"
     : fullWidth
     ? "w-full justify-between px-3.5 py-2.5 gap-2 rounded-xl bg-white hover:bg-slate-50/70 font-medium text-sm"
-    : "w-full justify-between px-3.5 py-2 gap-2.5 rounded-xl bg-slate-50/70 hover:bg-white font-medium text-sm";
+    : "w-full justify-between px-3.5 py-2 gap-2.5 rounded-xl font-medium text-sm";
+
+  const triggerColorClasses = isFilterActive
+    ? "border-blue-300 bg-blue-50/60 text-blue-700"
+    : open
+    ? "border-blue-400 bg-white text-slate-700 ring-2 ring-blue-500/15"
+    : "border-slate-200 bg-slate-50/70 hover:bg-white text-slate-700";
 
   return (
     <div className={`relative ${fullWidth ? "w-full" : "inline-block"} ${className}`}>
@@ -141,14 +166,18 @@ export default function FilterSelect({
         aria-expanded={open}
         disabled={disabled}
         onClick={handleToggle}
-        className={`inline-flex items-center border text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors ${
-          open
-            ? "border-blue-400 bg-white ring-2 ring-blue-500/15"
-            : "border-slate-200"
-        } ${triggerSizeClasses}`}
+        className={`inline-flex items-center border focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors ${triggerColorClasses} ${triggerSizeClasses}`}
       >
         <span className="inline-flex items-center gap-1.5 min-w-0">
-          {icon && <span className="text-slate-400 shrink-0">{icon}</span>}
+          {icon && (
+            <span
+              className={`shrink-0 ${
+                isFilterActive ? "text-blue-600" : "text-slate-400"
+              }`}
+            >
+              {icon}
+            </span>
+          )}
           <span className="inline-grid items-center min-w-0 text-left">
             <span
               className={`col-start-1 row-start-1 truncate ${
@@ -172,12 +201,31 @@ export default function FilterSelect({
             )}
           </span>
         </span>
-        <ChevronDown
-          aria-hidden="true"
-          className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${
-            open ? "rotate-180 text-slate-600" : ""
-          }`}
-        />
+        {isFilterActive ? (
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label={`Reset ${ariaLabel}`}
+            title="Clear filter"
+            onClick={handleClear}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                handleClear(e);
+              }
+            }}
+            className="p-0.5 rounded-md hover:bg-blue-100 text-blue-600 transition-colors shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </span>
+        ) : (
+          <ChevronDown
+            aria-hidden="true"
+            className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${
+              open ? "rotate-180 text-slate-600" : ""
+            }`}
+          />
+        )}
       </button>
 
       {open &&

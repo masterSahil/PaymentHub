@@ -1,17 +1,32 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requirePermission } from "@/lib/api-utils";
-import { PERMISSIONS } from "@/lib/permissions";
+import { parseDateRangeFilter, requirePermission } from "@/lib/api-utils";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const auth = await requirePermission(PERMISSIONS.DASHBOARD_VIEW);
     if (auth.errorResponse) return auth.errorResponse;
 
+    const canViewRefunds = hasPermission(
+      auth.session.permissions,
+      PERMISSIONS.REFUNDS_READ
+    );
+
+    const sp = req.nextUrl.searchParams;
+    const fetchAll = sp.get("all") === "true";
+    const dateFilter = parseDateRangeFilter(sp);
+
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setHours(0, 0, 0, 0);
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+
+    const pendingRefundWhere: Prisma.RefundWhereInput = {
+      status: { in: ["requested", "pending"] },
+      ...(dateFilter ? { createdAt: dateFilter } : {}),
+    };
 
     const [
       totalOrders,
@@ -31,23 +46,35 @@ export async function GET() {
         _count: { _all: true },
         _sum: { amount: true },
       }),
-      prisma.refund.findMany({
-        where: { status: { in: ["requested", "pending"] } },
-        include: {
-          order: {
-            select: {
-              id: true,
-              invoiceNumber: true,
-              amount: true,
-              user: true,
-              product: true,
+      canViewRefunds
+        ? prisma.refund.findMany({
+            where: pendingRefundWhere,
+            include: {
+              order: {
+                select: {
+                  id: true,
+                  invoiceNumber: true,
+                  amount: true,
+                  refundedAmount: true,
+                  status: true,
+                  razorpayPaymentId: true,
+                  paymentDetails: true,
+                  user: true,
+                  product: true,
+                  refunds: {
+                    select: {
+                      amount: true,
+                      status: true,
+                    },
+                  },
+                },
+              },
             },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 5,
-      }),
-      prisma.user.count(),
+            orderBy: { createdAt: "desc" },
+            ...(fetchAll ? {} : { take: 5 }),
+          })
+        : Promise.resolve([]),
+      prisma.user.count({ where: { role: "user" } }),
       prisma.product.count(),
     ]);
 

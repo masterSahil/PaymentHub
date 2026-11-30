@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   buildPaginationResult,
+  parseDateRangeFilter,
   parsePaginationParams,
   parseSortKey,
   parseSortOrder,
@@ -44,6 +45,7 @@ export async function GET(req: NextRequest) {
       "createdAt"
     );
     const sortOrder = parseSortOrder(sp.get("sortOrder"));
+    const dateFilter = parseDateRangeFilter(sp);
 
     const conditions: Prisma.AuditLogWhereInput[] = [];
     if (category && category !== "all") {
@@ -54,6 +56,9 @@ export async function GET(req: NextRequest) {
     }
     if (actorRole && actorRole !== "all") {
       conditions.push({ actorRole });
+    }
+    if (dateFilter) {
+      conditions.push({ createdAt: dateFilter });
     }
     if (search) {
       conditions.push({

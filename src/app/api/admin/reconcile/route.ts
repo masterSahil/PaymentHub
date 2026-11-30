@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   buildPaginationResult,
+  parseDateRangeFilter,
   parsePaginationParams,
   parseSortOrder,
   requirePermission,
@@ -29,9 +30,11 @@ export async function GET(req: NextRequest) {
     const ordersSearch = (sp.get("ordersSearch") || "").trim();
     const ordersSortBy = sp.get("ordersSortBy") || "createdAt";
     const ordersSortOrder = parseSortOrder(sp.get("ordersSortOrder"));
+    const ordersDateFilter = parseDateRangeFilter(sp, "orders");
 
     const ordersWhere: Prisma.OrderWhereInput = {
       status: "pending",
+      ...(ordersDateFilter ? { createdAt: ordersDateFilter } : {}),
       ...(ordersSearch
         ? {
             OR: [
@@ -67,9 +70,11 @@ export async function GET(req: NextRequest) {
     const refundsSearch = (sp.get("refundsSearch") || "").trim();
     const refundsSortBy = sp.get("refundsSortBy") || "createdAt";
     const refundsSortOrder = parseSortOrder(sp.get("refundsSortOrder"));
+    const refundsDateFilter = parseDateRangeFilter(sp, "refunds");
 
     const refundsWhere: Prisma.RefundWhereInput = {
       status: "pending",
+      ...(refundsDateFilter ? { createdAt: refundsDateFilter } : {}),
       ...(refundsSearch
         ? {
             OR: [
@@ -99,16 +104,23 @@ export async function GET(req: NextRequest) {
     const webhooksSearch = (sp.get("webhooksSearch") || "").trim();
     const webhooksSortBy = sp.get("webhooksSortBy") || "createdAt";
     const webhooksSortOrder = parseSortOrder(sp.get("webhooksSortOrder"));
+    const webhooksDateFilter = parseDateRangeFilter(sp, "webhooks");
 
-    const webhooksWhere: Prisma.PaymentWebhookLogWhereInput = webhooksSearch
-      ? {
-          OR: [
-            { event: { contains: webhooksSearch, mode: "insensitive" } },
-            { orderId: { contains: webhooksSearch, mode: "insensitive" } },
-            { chargeId: { contains: webhooksSearch, mode: "insensitive" } },
-          ],
-        }
-      : {};
+    const webhooksConditions: Prisma.PaymentWebhookLogWhereInput[] = [];
+    if (webhooksDateFilter) {
+      webhooksConditions.push({ createdAt: webhooksDateFilter });
+    }
+    if (webhooksSearch) {
+      webhooksConditions.push({
+        OR: [
+          { event: { contains: webhooksSearch, mode: "insensitive" } },
+          { orderId: { contains: webhooksSearch, mode: "insensitive" } },
+          { chargeId: { contains: webhooksSearch, mode: "insensitive" } },
+        ],
+      });
+    }
+    const webhooksWhere: Prisma.PaymentWebhookLogWhereInput =
+      webhooksConditions.length > 0 ? { AND: webhooksConditions } : {};
 
     let webhooksOrderBy: Prisma.PaymentWebhookLogOrderByWithRelationInput[] = [
       { createdAt: webhooksSortOrder },
@@ -160,6 +172,11 @@ export async function GET(req: NextRequest) {
     const [pendingOrders, pendingRefunds, recentWebhookLogs] = await Promise.all([
       prisma.order.findMany({
         where: ordersWhere,
+        include: {
+          refunds: {
+            orderBy: { createdAt: "desc" },
+          },
+        },
         orderBy: ordersOrderBy,
         skip: ordersPag.skip,
         take: ordersPag.take,
@@ -172,7 +189,18 @@ export async function GET(req: NextRequest) {
               id: true,
               invoiceNumber: true,
               amount: true,
+              refundedAmount: true,
+              status: true,
+              razorpayPaymentId: true,
+              paymentDetails: true,
               user: true,
+              product: true,
+              refunds: {
+                select: {
+                  amount: true,
+                  status: true,
+                },
+              },
             },
           },
         },

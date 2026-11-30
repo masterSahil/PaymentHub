@@ -17,10 +17,17 @@ import AdminDataTable, {
 } from "@/components/ui/AdminDataTable";
 import SearchInput from "@/components/ui/SearchInput";
 import FilterSelect from "@/components/ui/FilterSelect";
+import ActionMenu from "@/components/ui/ActionMenu";
+import CopyButton from "@/components/ui/CopyButton";
+import DateRangeFilter from "@/components/ui/DateRangeFilter";
 import ExportCsvButton from "@/components/ui/ExportCsvButton";
+import RefreshButton from "@/components/ui/RefreshButton";
 import { FormAlert } from "@/components/ui/FormField";
 import AuditLogDetailDrawer from "@/components/admin/AuditLogDetailDrawer";
-import { useAdminTableState } from "@/hooks/useAdminTableState";
+import {
+  appendDateRangeParams,
+  useAdminTableState,
+} from "@/hooks/useAdminTableState";
 import {
   AUDIT_CATEGORY_BADGE_CLASS,
   AUDIT_CATEGORY_OPTIONS,
@@ -30,7 +37,8 @@ import {
   type AuditLogRow,
 } from "@/lib/audit-presenter";
 import { downloadCsvFile } from "@/lib/csv";
-import { formatDate, getErrorMessage } from "@/lib/utils";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { formatDate, formatDateParts, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +74,8 @@ function AuditLogsContent() {
     search,
     setSearch,
     debouncedSearch,
+    dateRange,
+    onDateRangeChange,
     sorting,
     sortBy,
     sortOrder,
@@ -73,6 +83,10 @@ function AuditLogsContent() {
     applyPagination,
     loading,
     setLoading,
+    refreshing,
+    setRefreshing,
+    refreshKey,
+    triggerRefresh,
     onSortingChange,
     onPageChange,
     onLimitChange,
@@ -104,24 +118,39 @@ function AuditLogsContent() {
         ...(statusFilter !== "all" ? { status: statusFilter } : {}),
         ...overrides,
       });
+      appendDateRangeParams(params, dateRange);
       return params;
     },
-    [page, limit, sortBy, sortOrder, debouncedSearch, categoryFilter, statusFilter]
+    [
+      page,
+      limit,
+      sortBy,
+      sortOrder,
+      debouncedSearch,
+      dateRange,
+      categoryFilter,
+      statusFilter,
+    ]
   );
 
   useEffect(() => {
-    let cancelled = false;
+    void refreshKey;
+    const controller = new AbortController();
     const params = buildQueryParams();
-    fetch(`/api/admin/audit-logs?${params.toString()}`, { cache: "no-store" })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok || !data.success) {
+    fetchJsonWithTimeout<{
+      success?: boolean;
+      error?: string;
+      logs?: AuditLogRow[];
+      pagination?: Parameters<typeof applyPagination>[0];
+      summary?: typeof summary;
+    }>(`/api/admin/audit-logs?${params.toString()}`, {
+      signal: controller.signal,
+    })
+      .then(({ ok, data }) => {
+        if (!ok || !data.success) {
           throw new Error(data.error || "Failed to load audit logs.");
         }
-        return data;
-      })
-      .then((data) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setPageError(null);
         setLogs(Array.isArray(data.logs) ? data.logs : []);
         if (data.pagination) applyPagination(data.pagination);
@@ -131,18 +160,28 @@ function AuditLogsContent() {
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
+        if (controller.signal.aborted && isAbortError(err)) return;
+        if (!controller.signal.aborted) {
           setPageError(getErrorMessage(err, "Failed to load audit logs."));
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [buildQueryParams, applyPagination, setLoading]);
+  }, [
+    refreshKey,
+    buildQueryParams,
+    applyPagination,
+    setLoading,
+    setRefreshing,
+  ]);
 
   const handleExportCsv = async () => {
     const params = buildQueryParams({ all: "true" });
@@ -158,7 +197,7 @@ function AuditLogsContent() {
       "audit-logs",
       allLogs,
       [
-        { header: "Timestamp", accessor: (r) => r.createdAt },
+        { header: "Timestamp", accessor: (r) => formatDate(r.createdAt) },
         { header: "Category", accessor: (r) => r.category },
         { header: "Action", accessor: (r) => r.action },
         { header: "Status", accessor: (r) => r.status },
@@ -178,12 +217,18 @@ function AuditLogsContent() {
       {
         accessorKey: "createdAt",
         id: "createdAt",
-        header: "Time",
-        cell: ({ row }) => (
-          <div className="text-xs text-slate-600 whitespace-nowrap">
-            {formatDate(row.original.createdAt)}
-          </div>
-        ),
+        header: "Date & Time",
+        cell: ({ row }) => {
+          const parts = formatDateParts(row.original.createdAt);
+          return (
+            <div className="whitespace-nowrap">
+              <div className="text-xs font-medium text-slate-700">{parts.date}</div>
+              {parts.time && (
+                <div className="text-[11px] text-slate-400">{parts.time}</div>
+              )}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "category",
@@ -230,9 +275,21 @@ function AuditLogsContent() {
             <div className="text-sm font-semibold text-slate-800 truncate">
               {row.original.actorName || "System"}
             </div>
-            <div className="text-xs text-slate-500 truncate">
-              {row.original.actorEmail || row.original.actorRole || "automated"}
-            </div>
+            {row.original.actorEmail ? (
+              <div className="inline-flex items-center gap-1 max-w-[190px]">
+                <span className="text-xs text-slate-500 truncate">
+                  {row.original.actorEmail}
+                </span>
+                <CopyButton
+                  value={row.original.actorEmail}
+                  label="Email address"
+                />
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500 truncate">
+                {row.original.actorRole || "automated"}
+              </div>
+            )}
           </div>
         ),
       },
@@ -255,18 +312,20 @@ function AuditLogsContent() {
       },
       {
         id: "inspect",
-        header: "Details",
+        header: "Actions",
         enableSorting: false,
         meta: { align: "right" } satisfies AdminColumnMeta,
         cell: ({ row }) => (
-          <button
-            type="button"
-            onClick={() => setSelectedLog(row.original)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
-          >
-            <Eye className="w-3.5 h-3.5 text-slate-500" />
-            <span>Inspect</span>
-          </button>
+          <ActionMenu
+            ariaLabel={`Actions for audit log ${row.original.action}`}
+            items={[
+              {
+                label: "View Details",
+                onClick: () => setSelectedLog(row.original),
+                icon: <Eye className="w-3.5 h-3.5 text-slate-500" />,
+              },
+            ]}
+          />
         ),
       },
     ],
@@ -338,6 +397,7 @@ function AuditLogsContent() {
         manualSorting
         sorting={sorting}
         onSortingChange={onSortingChange}
+        onRowClick={(row) => setSelectedLog(row)}
         getRowId={(row) => row.id}
         emptyTitle="No audit logs found"
         emptyDescription="Activity records matching your current filters will appear here."
@@ -370,6 +430,20 @@ function AuditLogsContent() {
                 }}
                 options={AUDIT_STATUS_OPTIONS}
                 ariaLabel="Filter by outcome"
+              />
+              <DateRangeFilter
+                ariaLabel="Filter audit logs by date"
+                value={dateRange}
+                onChange={onDateRangeChange}
+              />
+            </div>
+            <div className="lg:ml-auto flex items-center justify-end">
+              <RefreshButton
+                refreshing={refreshing}
+                disabled={loading}
+                onClick={() => triggerRefresh(() => setLogs([]))}
+                ariaLabel="Refresh audit logs"
+                title="Refresh audit logs"
               />
             </div>
           </div>

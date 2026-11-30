@@ -4,6 +4,7 @@ import React from "react";
 import { formatINR } from "@/lib/utils";
 import { computeClientRefundSummary } from "@/lib/refund-status";
 import { BrandLogoMark } from "@/components/BrandLogo";
+import CopyButton from "@/components/ui/CopyButton";
 import { RefundStatusBadge } from "@/components/ui/StatusBadge";
 import {
   Check,
@@ -184,6 +185,7 @@ interface DetailField {
   icon: React.ComponentType<{ className?: string }>;
   mono?: boolean;
   breakAll?: boolean;
+  copyable?: boolean;
 }
 
 function ReceiptDetailRow({ fields }: { fields: DetailField[] }) {
@@ -212,13 +214,18 @@ function ReceiptDetailRow({ fields }: { fields: DetailField[] }) {
               <p className="text-xs font-medium text-slate-500">
                 {field.label}
               </p>
-              <p
-                className={`text-[13px] font-semibold text-slate-900 mt-0.5 break-words [overflow-wrap:anywhere] ${
-                  field.mono ? "font-mono" : ""
-                }`}
-              >
-                {field.value}
-              </p>
+              <div className="flex items-center gap-1 mt-0.5">
+                <p
+                  className={`text-[13px] font-semibold text-slate-900 break-words [overflow-wrap:anywhere] ${
+                    field.mono ? "font-mono" : ""
+                  }`}
+                >
+                  {field.value}
+                </p>
+                {field.copyable && field.value !== "—" && (
+                  <CopyButton value={field.value} label={field.label} />
+                )}
+              </div>
             </div>
           </div>
         );
@@ -351,6 +358,7 @@ export default function ReceiptView({
       value: details?.email || order.user?.email || "—",
       icon: Mail,
       breakAll: true,
+      copyable: true,
     },
     ...(details?.contact
       ? [
@@ -358,6 +366,7 @@ export default function ReceiptView({
             label: "Phone Number",
             value: details.contact,
             icon: Phone,
+            copyable: true,
           },
         ]
       : []),
@@ -524,10 +533,11 @@ export default function ReceiptView({
                   Tax Invoice &amp; Payment Receipt
                 </div>
 
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm items-center">
                   <dt className="text-slate-500 font-medium">Invoice No.</dt>
-                  <dd className="font-bold text-slate-900 font-mono text-xs sm:text-sm break-all">
-                    : {order.invoiceNumber}
+                  <dd className="font-bold text-slate-900 font-mono text-xs sm:text-sm break-all inline-flex items-center gap-1">
+                    <span>: {order.invoiceNumber}</span>
+                    <CopyButton value={order.invoiceNumber} label="Invoice number" />
                   </dd>
 
                   <dt className="text-slate-500 font-medium">Issue Date</dt>

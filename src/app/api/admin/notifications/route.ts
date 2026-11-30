@@ -104,7 +104,7 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const auth = await requirePermission(PERMISSIONS.NOTIFICATIONS_READ);
+    const auth = await requirePermission(PERMISSIONS.NOTIFICATIONS_MANAGE);
     if (auth.errorResponse) return auth.errorResponse;
     const { session } = auth;
 
