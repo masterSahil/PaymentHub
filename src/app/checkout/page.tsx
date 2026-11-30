@@ -305,7 +305,22 @@ export default function CheckoutPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Column: Order Summary Card matching Image 1 & 2 */}
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs">
-            <h2 className="text-base font-bold text-slate-900">Order Summary</h2>
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-base font-bold text-slate-900">Order Summary</h2>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  clearCart();
+                  setError(null);
+                  setFailedOrderId(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear Cart</span>
+              </button>
+            </div>
 
             {/* List of Cart Items */}
             <div className="divide-y divide-slate-100">
