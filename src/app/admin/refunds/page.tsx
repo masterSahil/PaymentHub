@@ -494,7 +494,7 @@ function AdminRefundsContent() {
         accessorKey: "reason",
         header: "Reason / RRN",
         enableSorting: false,
-        meta: { tdClassName: "max-w-xs" } satisfies AdminColumnMeta,
+        meta: { tdClassName: "max-w-[200px] xl:max-w-[260px]" } satisfies AdminColumnMeta,
         cell: ({ row }) => {
           const item = row.original;
           return (

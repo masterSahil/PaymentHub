@@ -185,11 +185,12 @@ function AuditLogsContent() {
 
   const handleExportCsv = async () => {
     const params = buildQueryParams({ all: "true" });
-    const res = await fetch(`/api/admin/audit-logs?${params.toString()}`, {
-      cache: "no-store",
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
+    const { ok, data } = await fetchJsonWithTimeout<{
+      success?: boolean;
+      error?: string;
+      logs?: AuditLogRow[];
+    }>(`/api/admin/audit-logs?${params.toString()}`);
+    if (!ok || !data.success) {
       throw new Error(data.error || "Failed to export audit logs.");
     }
     const allLogs: AuditLogRow[] = Array.isArray(data.logs) ? data.logs : [];
@@ -255,7 +256,7 @@ function AuditLogsContent() {
         cell: ({ row }) => {
           const actionInfo = getAuditActionInfo(row.original.action);
           return (
-            <div className="max-w-md">
+            <div className="max-w-[240px] xl:max-w-sm">
               <div className="text-xs font-semibold text-slate-600">
                 {actionInfo.title}
               </div>

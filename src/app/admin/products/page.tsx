@@ -401,15 +401,15 @@ function AdminProductsContent() {
         id: "title",
         header: () => <span className="inline-block pl-[50px]">Product</span>,
         meta: {
-          thClassName: "w-full !pl-7 !pr-6",
-          tdClassName: "w-full !pl-7 !pr-6",
+          thClassName: "min-w-[220px] !pl-5 !pr-4",
+          tdClassName: "min-w-[220px] !pl-5 !pr-4",
         } satisfies AdminColumnMeta,
         cell: ({ row }) => {
           const product = row.original;
           const primaryImg = product.images?.[0] || product.imageUrl;
           const extraImagesCount = Math.max(0, (product.images?.length ?? 0) - 1);
           return (
-            <div className="flex items-center gap-2.5 min-w-[240px]">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div className="relative w-10 h-10 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-center p-1 shrink-0 overflow-hidden">
                 {primaryImg ? (
                   <img
@@ -428,7 +428,7 @@ function AdminProductsContent() {
                   </span>
                 )}
               </div>
-              <div className="min-w-0 flex-1 max-w-xl">
+              <div className="min-w-0 flex-1 max-w-[240px] lg:max-w-[280px] xl:max-w-sm">
                 <div className="font-semibold text-slate-900 truncate">
                   {product.title}
                 </div>
@@ -445,8 +445,8 @@ function AdminProductsContent() {
         id: "category",
         header: "Category",
         meta: {
-          thClassName: "w-36 !px-5 whitespace-nowrap",
-          tdClassName: "w-36 !px-5 whitespace-nowrap",
+          thClassName: "whitespace-nowrap",
+          tdClassName: "whitespace-nowrap",
         } satisfies AdminColumnMeta,
         cell: ({ row }) => (
           <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200/70 text-xs font-semibold uppercase tracking-wide">
@@ -459,8 +459,8 @@ function AdminProductsContent() {
         id: "price",
         header: "Price",
         meta: {
-          thClassName: "w-32 !px-5 whitespace-nowrap",
-          tdClassName: "w-32 !px-5 whitespace-nowrap",
+          thClassName: "whitespace-nowrap",
+          tdClassName: "whitespace-nowrap",
         } satisfies AdminColumnMeta,
         cell: ({ row }) => (
           <span className="font-bold text-slate-900 tabular-nums">
@@ -473,8 +473,8 @@ function AdminProductsContent() {
         id: "inStock",
         header: "Status",
         meta: {
-          thClassName: "w-32 !px-5 whitespace-nowrap",
-          tdClassName: "w-32 !px-5 whitespace-nowrap",
+          thClassName: "whitespace-nowrap",
+          tdClassName: "whitespace-nowrap",
         } satisfies AdminColumnMeta,
         cell: ({ row }) => (
           <BooleanStatusBadge
@@ -489,8 +489,8 @@ function AdminProductsContent() {
         id: "createdAt",
         header: "Added",
         meta: {
-          thClassName: "w-40 !px-5 whitespace-nowrap",
-          tdClassName: "w-40 !px-5 whitespace-nowrap",
+          thClassName: "whitespace-nowrap",
+          tdClassName: "whitespace-nowrap",
         } satisfies AdminColumnMeta,
         cell: ({ row }) => {
           if (!row.original.createdAt) {
@@ -513,8 +513,8 @@ function AdminProductsContent() {
         enableSorting: false,
         meta: {
           align: "right",
-          thClassName: "w-20 !pl-4 !pr-5 whitespace-nowrap",
-          tdClassName: "w-20 !pl-4 !pr-5 whitespace-nowrap",
+          thClassName: "whitespace-nowrap",
+          tdClassName: "whitespace-nowrap",
         } satisfies AdminColumnMeta,
         cell: ({ row }) => {
           const product = row.original;
