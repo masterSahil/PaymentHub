@@ -4,6 +4,7 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { AuthProvider } from "@/context/AuthContext";
 import { CartProvider } from "@/context/CartContext";
+import { CustomerNotificationProvider } from "@/context/CustomerNotificationContext";
 import { ToastProvider } from "@/context/ToastContext";
 import { Suspense } from "react";
 
@@ -25,15 +26,17 @@ export default function RootLayout({
       >
         <ToastProvider>
           <AuthProvider>
-            <CartProvider>
-              <Suspense fallback={<div className="h-16 border-b border-slate-100 bg-white" />}>
-                <Navbar />
-              </Suspense>
-              <main className="flex-1 bg-[#f8fafc]" style={{ backgroundColor: "#f8fafc" }}>
-                {children}
-              </main>
-              <Footer />
-            </CartProvider>
+            <CustomerNotificationProvider>
+              <CartProvider>
+                <Suspense fallback={<div className="h-16 border-b border-slate-100 bg-white" />}>
+                  <Navbar />
+                </Suspense>
+                <main className="flex-1 bg-[#f8fafc]" style={{ backgroundColor: "#f8fafc" }}>
+                  {children}
+                </main>
+                <Footer />
+              </CartProvider>
+            </CustomerNotificationProvider>
           </AuthProvider>
         </ToastProvider>
       </body>

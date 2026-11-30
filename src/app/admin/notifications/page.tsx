@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Bell,
   Check,
@@ -28,6 +29,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { DEFAULT_ADMIN_PAGE_LIMIT } from "@/lib/constants";
 import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { resolveAdminNotificationHref } from "@/lib/notification-links";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { formatDate, getErrorMessage } from "@/lib/utils";
 
@@ -76,6 +78,7 @@ function getTypeMeta(type: string) {
 }
 
 export default function AdminNotificationsPage() {
+  const router = useRouter();
   const { user } = useAuth();
   const canManageNotifications = hasPermission(
     user?.permissions,
@@ -314,11 +317,28 @@ export default function AdminNotificationsPage() {
           <div className="divide-y divide-slate-100">
             {items.map((item) => {
               const { bg, Icon } = getTypeMeta(item.type);
+              const targetHref = resolveAdminNotificationHref(item);
+              const handleRowOpen = () => {
+                if (!targetHref) return;
+                if (canManageNotifications && !item.isRead) {
+                  void handleMarkOne(item.id);
+                }
+                router.push(targetHref);
+              };
               return (
                 <div
                   key={item.id}
+                  onClick={targetHref ? handleRowOpen : undefined}
                   className={`p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
-                    item.isRead ? "bg-white" : "bg-blue-50/30"
+                    targetHref ? "cursor-pointer" : ""
+                  } ${
+                    item.isRead
+                      ? targetHref
+                        ? "bg-white hover:bg-slate-50/80"
+                        : "bg-white"
+                      : targetHref
+                      ? "bg-blue-50/30 hover:bg-blue-50/55"
+                      : "bg-blue-50/30"
                   }`}
                 >
                   <div className="flex items-start gap-3.5 min-w-0">
@@ -355,17 +375,21 @@ export default function AdminNotificationsPage() {
                     {canManageNotifications && !item.isRead && (
                       <button
                         type="button"
-                        onClick={() => void handleMarkOne(item.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleMarkOne(item.id);
+                        }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer transition-colors"
                       >
                         <Check className="w-3.5 h-3.5 text-emerald-600" />
                         <span>Mark read</span>
                       </button>
                     )}
-                    {item.href && (
+                    {targetHref && (
                       <Link
-                        href={item.href}
-                        onClick={() => {
+                        href={targetHref}
+                        onClick={(e) => {
+                          e.stopPropagation();
                           if (canManageNotifications && !item.isRead) {
                             void handleMarkOne(item.id);
                           }

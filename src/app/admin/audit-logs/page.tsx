@@ -28,6 +28,8 @@ import {
   appendDateRangeParams,
   useAdminTableState,
 } from "@/hooks/useAdminTableState";
+import { useNotificationDeepLink } from "@/hooks/useNotificationDeepLink";
+import { useToast } from "@/context/ToastContext";
 import {
   AUDIT_CATEGORY_BADGE_CLASS,
   AUDIT_CATEGORY_OPTIONS,
@@ -105,6 +107,46 @@ function AuditLogsContent() {
   const [statsLoaded, setStatsLoaded] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [selectedLog, setSelectedLog] = useState<AuditLogRow | null>(null);
+  const appToast = useToast();
+
+  const openLogId = (searchParams.get("logId") || "").trim();
+  const openEntity = (searchParams.get("openEntity") || "").trim();
+  const openCategory = (searchParams.get("openCategory") || "").trim();
+  const openAt = (searchParams.get("openAt") || "").trim();
+
+  const auditLookupParams = useMemo(() => {
+    if (openLogId) return `logId=${encodeURIComponent(openLogId)}`;
+    if (!openEntity) return "";
+    const p = new URLSearchParams({ openEntity });
+    if (openCategory) p.set("openCategory", openCategory);
+    if (openAt) p.set("openAt", openAt);
+    return p.toString();
+  }, [openLogId, openEntity, openCategory, openAt]);
+
+  useNotificationDeepLink(auditLookupParams, async (isCurrent) => {
+    try {
+      const { ok, data } = await fetchJsonWithTimeout<{
+        success?: boolean;
+        log?: AuditLogRow;
+        error?: string;
+      }>(`/api/admin/audit-logs?${auditLookupParams}`);
+      if (!isCurrent()) return;
+      if (ok && data.success && data.log) {
+        setSelectedLog(data.log);
+      } else {
+        appToast.warning(
+          "Audit log unavailable",
+          data.error || "Could not locate that audit event."
+        );
+      }
+    } catch (err: unknown) {
+      if (!isCurrent()) return;
+      appToast.error(
+        "Failed to open audit log",
+        getErrorMessage(err, "Failed to load audit event details.")
+      );
+    }
+  });
 
   const buildQueryParams = useCallback(
     (overrides?: Record<string, string>) => {

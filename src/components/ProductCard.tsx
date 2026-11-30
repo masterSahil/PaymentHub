@@ -59,7 +59,11 @@ export default function ProductCard({
       currency: product.currency || "INR",
       imageUrl: primaryImage,
     });
-    toast.success("Added to cart", `${product.title} added to your cart.`);
+    toast.success(
+      "Added to cart",
+      `${product.title} added to your cart.`,
+      "/checkout"
+    );
   };
 
   const handleDecrease = () => {

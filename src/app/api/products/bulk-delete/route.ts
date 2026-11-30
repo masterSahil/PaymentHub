@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/api-utils";
 import { recordActivity, toAuditActor } from "@/lib/activity";
 import { PERMISSIONS } from "@/lib/permissions";
-import { getErrorMessage } from "@/lib/utils";
+import { buildSoftDeletedKey, getErrorMessage } from "@/lib/utils";
 
 async function handleBulkDelete(req: NextRequest) {
   try {
@@ -28,8 +28,8 @@ async function handleBulkDelete(req: NextRequest) {
     }
 
     const targets = await prisma.product.findMany({
-      where: { id: { in: uniqueIds } },
-      select: { id: true, title: true },
+      where: { id: { in: uniqueIds }, deletedAt: null },
+      select: { id: true, title: true, slug: true },
     });
 
     if (targets.length === 0) {
@@ -39,9 +39,20 @@ async function handleBulkDelete(req: NextRequest) {
       );
     }
 
-    const result = await prisma.product.deleteMany({
-      where: { id: { in: targets.map((t) => t.id) } },
-    });
+    const deletedAt = new Date();
+    const updatedProducts = await prisma.$transaction(
+      targets.map((target) =>
+        prisma.product.update({
+          where: { id: target.id },
+          data: {
+            deletedAt,
+            slug: buildSoftDeletedKey(target.slug, target.id),
+          },
+          select: { id: true },
+        })
+      )
+    );
+    const result = { count: updatedProducts.length };
 
     await recordActivity({
       req,

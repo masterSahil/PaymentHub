@@ -38,6 +38,7 @@ import {
   useTableControls,
   type TablePaginationState,
 } from "@/hooks/useAdminTableState";
+import { useNotificationDeepLink } from "@/hooks/useNotificationDeepLink";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
@@ -139,6 +140,56 @@ function AdminReconciliationContent() {
   );
   const appToast = useToast();
   const { refreshNotifications } = useAdminNotifications();
+
+  const openOrderId = (searchParams.get("openOrder") || "").trim();
+  const openRefundId = (searchParams.get("openRefund") || "").trim();
+  const reconcileDeepLinkKey = openOrderId
+    ? `order:${openOrderId}`
+    : openRefundId
+    ? `refund:${openRefundId}`
+    : "";
+
+  useNotificationDeepLink(reconcileDeepLinkKey, async (isCurrent) => {
+    try {
+      if (openOrderId) {
+        const { ok, data } = await fetchJsonWithTimeout<{
+          success?: boolean;
+          order?: ReconcilePendingOrder;
+          error?: string;
+        }>(`/api/admin/reconcile?orderId=${encodeURIComponent(openOrderId)}`);
+        if (!isCurrent()) return;
+        if (ok && data.success && data.order) {
+          setDetailOrder(data.order);
+        } else {
+          appToast.warning(
+            "Order unavailable",
+            data.error || "Could not open reconciled order details."
+          );
+        }
+      } else if (openRefundId) {
+        const { ok, data } = await fetchJsonWithTimeout<{
+          success?: boolean;
+          refund?: ReconcilePendingRefund;
+          error?: string;
+        }>(`/api/admin/reconcile?refundId=${encodeURIComponent(openRefundId)}`);
+        if (!isCurrent()) return;
+        if (ok && data.success && data.refund) {
+          setDetailRefund(data.refund);
+        } else {
+          appToast.warning(
+            "Refund unavailable",
+            data.error || "Could not open reconciled refund details."
+          );
+        }
+      }
+    } catch (err: unknown) {
+      if (!isCurrent()) return;
+      appToast.error(
+        "Failed to open details",
+        getErrorMessage(err, "Could not load requested item.")
+      );
+    }
+  });
 
   const {
     setLoading: setOrdersLoading,

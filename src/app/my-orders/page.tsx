@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ArrowRight, Package, RotateCcw, Eye } from "lucide-react";
+import { TableSkeleton } from "@/components/Skeletons";
 import AdminDataTable, { type AdminColumnMeta } from "@/components/ui/AdminDataTable";
 import ActionMenu from "@/components/ui/ActionMenu";
 import CopyButton from "@/components/ui/CopyButton";
@@ -17,12 +19,14 @@ import OrderDetailDrawer, {
 } from "@/components/admin/OrderDetailDrawer";
 import RefundRequestDrawer from "@/components/RefundRequestDrawer";
 import { useAuth } from "@/context/AuthContext";
+import { useCustomerNotifications } from "@/context/CustomerNotificationContext";
 import { useToast } from "@/context/ToastContext";
 import {
   appendDateRangeParams,
   type DateRangeValue,
   useTableControls,
 } from "@/hooks/useAdminTableState";
+import { useNotificationDeepLink } from "@/hooks/useNotificationDeepLink";
 import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
 import { getReceiptPdfUrl } from "@/lib/receipt-url";
 import { computeClientRefundSummary } from "@/lib/refund-status";
@@ -75,8 +79,11 @@ async function fetchMyOrdersData(
   return data;
 }
 
-export default function MyReceiptsPage() {
+function MyReceiptsContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const { refreshAuth } = useAuth();
+  const { refreshNotifications } = useCustomerNotifications();
   const appToast = useToast();
 
   const {
@@ -116,6 +123,37 @@ export default function MyReceiptsPage() {
     type: "success" | "error";
     message: string;
   } | null>(null);
+
+  const openOrderId = (searchParams.get("open") || "").trim();
+  useNotificationDeepLink(openOrderId ? `order:${openOrderId}` : "", async (isCurrent) => {
+    router.replace("/my-orders", { scroll: false });
+    try {
+      const { ok, status, data } = await fetchJsonWithTimeout<{
+        success?: boolean;
+        order?: ReceiptOrder;
+        error?: string;
+      }>(`/api/orders/my-orders?orderId=${encodeURIComponent(openOrderId)}`);
+      if (!isCurrent()) return;
+      if (status === 401) {
+        void refreshAuth();
+        return;
+      }
+      if (ok && data.success && data.order) {
+        setDetailOrder(data.order);
+      } else {
+        appToast.warning(
+          "Receipt unavailable",
+          data.error || "Could not locate that order receipt."
+        );
+      }
+    } catch (err: unknown) {
+      if (!isCurrent()) return;
+      appToast.error(
+        "Failed to open receipt",
+        getErrorMessage(err, "Failed to load receipt details.")
+      );
+    }
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -442,11 +480,30 @@ export default function MyReceiptsPage() {
           onSubmitted={async () => {
             const msg = `Refund appeal submitted for ${refundTarget.invoiceNumber}. Admin will review it shortly.`;
             setToast({ type: "success", message: msg });
-            appToast.success("Refund request submitted", msg);
+            appToast.success(
+              "Refund request submitted",
+              msg,
+              `/my-orders?open=${encodeURIComponent(refundTarget.orderId)}`
+            );
+            void refreshNotifications({ silentToast: true });
             triggerRefresh(() => setOrders([]));
           }}
         />
       )}
     </div>
+  );
+}
+
+export default function MyReceiptsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+          <TableSkeleton rows={6} cols={5} />
+        </div>
+      }
+    >
+      <MyReceiptsContent />
+    </Suspense>
   );
 }

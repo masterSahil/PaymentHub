@@ -47,6 +47,7 @@ import {
   type DateRangeValue,
   type TablePaginationState,
 } from "@/hooks/useAdminTableState";
+import { useNotificationDeepLink } from "@/hooks/useNotificationDeepLink";
 import { DEFAULT_ADMIN_PAGE_LIMIT, MAX_ADMIN_PAGE_LIMIT } from "@/lib/constants";
 import { downloadCsvFile } from "@/lib/csv";
 import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
@@ -240,6 +241,58 @@ function AdminTeamContent() {
     name: string;
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const openMemberId = (searchParams.get("openMember") || "").trim();
+  const openRoleId = (searchParams.get("openRole") || "").trim();
+  const teamDeepLinkKey = openMemberId
+    ? `member:${openMemberId}`
+    : openRoleId
+    ? `role:${openRoleId}`
+    : "";
+
+  useNotificationDeepLink(teamDeepLinkKey, async (isCurrent) => {
+    try {
+      if (openMemberId) {
+        setActiveTab("members");
+        const { ok, data } = await fetchJsonWithTimeout<{
+          success?: boolean;
+          member?: TeamMemberRow;
+          error?: string;
+        }>(`/api/admin/team/${encodeURIComponent(openMemberId)}`);
+        if (!isCurrent()) return;
+        if (ok && data.success && data.member) {
+          setDetailMember(data.member);
+        } else {
+          appToast.warning(
+            "Team member unavailable",
+            data.error || "This team member may have been removed."
+          );
+        }
+      } else if (openRoleId) {
+        setActiveTab("roles");
+        const { ok, data } = await fetchJsonWithTimeout<{
+          success?: boolean;
+          role?: AdminRoleRow;
+          error?: string;
+        }>(`/api/admin/roles/${encodeURIComponent(openRoleId)}`);
+        if (!isCurrent()) return;
+        if (ok && data.success && data.role) {
+          setDetailRole(data.role);
+        } else {
+          appToast.warning(
+            "Role unavailable",
+            data.error || "This role may have been deleted."
+          );
+        }
+      }
+    } catch (err: unknown) {
+      if (!isCurrent()) return;
+      appToast.error(
+        "Failed to open details",
+        getErrorMessage(err, "Could not load requested item.")
+      );
+    }
+  });
 
   // Sync URL query params
   useEffect(() => {

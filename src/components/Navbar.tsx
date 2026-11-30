@@ -8,6 +8,7 @@ import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 import { isAdminPortalUser } from "@/lib/permissions";
 import { BrandLogoMark } from "@/components/BrandLogo";
+import CustomerNotificationBell from "@/components/CustomerNotificationBell";
 
 const emptySubscribe = () => () => {};
 
@@ -65,8 +66,8 @@ export default function Navbar() {
           })}
         </nav>
 
-        {/* Right Action Icons: Cart (non-admin) & User */}
-        <div className="flex items-center gap-4">
+        {/* Right Action Icons: Cart (non-admin), Notifications (customer) & User */}
+        <div className="flex items-center gap-3">
           {!isAdmin && (
             <Link
               href="/checkout"
@@ -81,6 +82,8 @@ export default function Navbar() {
               )}
             </Link>
           )}
+
+          {isLoggedInUser && <CustomerNotificationBell />}
 
           {/* User profile / Login */}
           {user ? (

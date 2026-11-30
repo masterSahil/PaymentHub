@@ -6,6 +6,7 @@ import Script from "next/script";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
+import { useCustomerNotifications } from "@/context/CustomerNotificationContext";
 import { useToast } from "@/context/ToastContext";
 import GuestOrAuthModal, {
   type GuestCheckoutInfo,
@@ -62,6 +63,7 @@ export default function CheckoutPage() {
   const router = useRouter();
   const { user, loading: authLoading, refreshAuth } = useAuth();
   const toast = useToast();
+  const { refreshNotifications } = useCustomerNotifications();
   const { cart, removeFromCart, updateQuantity, subtotal, vatAmount, totalAmount, clearCart } =
     useCart();
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -197,16 +199,17 @@ export default function CheckoutPage() {
               );
             }
 
+            const successUrl = `/orders/success?orderId=${encodeURIComponent(
+              data.orderId
+            )}&ref=${encodeURIComponent(data.invoiceNumber)}&amount=${data.amount}`;
             clearCart();
+            void refreshNotifications({ silentToast: true });
             toast.success(
               "Payment confirmed",
-              `Order ${data.invoiceNumber} has been placed.`
+              `Order ${data.invoiceNumber} has been placed.`,
+              successUrl
             );
-            router.push(
-              `/orders/success?orderId=${encodeURIComponent(
-                data.orderId
-              )}&ref=${encodeURIComponent(data.invoiceNumber)}&amount=${data.amount}`
-            );
+            router.push(successUrl);
           } catch (verifyErr: unknown) {
             const msg = getErrorMessage(verifyErr, "Could not verify payment.");
             setError(msg);
@@ -244,8 +247,13 @@ export default function CheckoutPage() {
           console.error("[Checkout Fail Sync Error]", syncErr);
         }
 
+        void refreshNotifications({ silentToast: true });
         setError(desc);
-        toast.error("Payment failed", desc);
+        toast.error(
+          "Payment failed",
+          desc,
+          user ? `/my-orders?open=${encodeURIComponent(data.orderId)}` : undefined
+        );
         setSubmitting(false);
       });
       rzp.open();

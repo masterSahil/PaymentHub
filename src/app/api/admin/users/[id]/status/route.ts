@@ -38,8 +38,8 @@ export async function PATCH(
       // Allow empty body to act as a pure toggle.
     }
 
-    const existing = await prisma.user.findUnique({
-      where: { id: trimmedId },
+    const existing = await prisma.user.findFirst({
+      where: { id: trimmedId, deletedAt: null },
       select: {
         id: true,
         name: true,
@@ -99,7 +99,7 @@ export async function PATCH(
         type: updated.isActive ? "success" : "warning",
         title: updated.isActive ? "Customer Activated" : "Customer Deactivated",
         message: `${updated.name} (${updated.email}) was ${actionVerb} by ${auth.session.name}.`,
-        href: "/admin/users",
+        href: `/admin/users?open=${encodeURIComponent(updated.id)}`,
         requiredPermission: PERMISSIONS.USERS_READ,
       },
     });

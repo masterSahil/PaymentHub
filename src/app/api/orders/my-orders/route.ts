@@ -28,6 +28,40 @@ export async function GET(req: NextRequest) {
     }
 
     const sp = req.nextUrl.searchParams;
+    const lookupOrderId = (sp.get("orderId") || "").trim();
+
+    if (lookupOrderId) {
+      const order = await prisma.order.findFirst({
+        where: {
+          id: lookupOrderId,
+          OR: [
+            { userId: session.userId },
+            { user: { path: ["userId"], equals: session.userId } },
+          ],
+        },
+        include: {
+          refunds: {
+            orderBy: { createdAt: "desc" },
+          },
+        },
+      });
+
+      if (!order) {
+        return NextResponse.json(
+          { error: "Receipt not found." },
+          { status: 404 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        order: {
+          ...order,
+          _id: order.id,
+        },
+      });
+    }
+
     const { page, limit } = parsePaginationParams(sp);
     const search = (sp.get("search") || "").trim();
     const sortBy = parseSortKey(sp.get("sortBy"), MY_ORDER_SORT_KEYS, "createdAt");

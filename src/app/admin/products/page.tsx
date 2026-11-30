@@ -30,6 +30,7 @@ import {
   type DateRangeValue,
   useAdminTableState,
 } from "@/hooks/useAdminTableState";
+import { useNotificationDeepLink } from "@/hooks/useNotificationDeepLink";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
@@ -176,6 +177,29 @@ function AdminProductsContent() {
 
   const appToast = useToast();
   const { refreshNotifications } = useAdminNotifications();
+
+  const openProductId = (searchParams.get("open") || "").trim();
+  useNotificationDeepLink(openProductId ? `product:${openProductId}` : "", async (isCurrent) => {
+    try {
+      const { ok, data } = await fetchJsonWithTimeout<{
+        success?: boolean;
+        product?: ProductDetailItem;
+        error?: string;
+      }>(`/api/products/${encodeURIComponent(openProductId)}`);
+      if (!isCurrent()) return;
+      if (ok && data.success && data.product) {
+        setDetailProduct(data.product);
+      } else {
+        appToast.warning(
+          "Product unavailable",
+          data.error || "This product may have been deleted from the catalog."
+        );
+      }
+    } catch (err: unknown) {
+      if (!isCurrent()) return;
+      appToast.error("Failed to open product", getErrorMessage(err, "Failed to load product details."));
+    }
+  });
 
   const loadProducts = useCallback(async () => {
     try {

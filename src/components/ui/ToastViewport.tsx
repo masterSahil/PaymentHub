@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
   AlertCircle,
@@ -54,7 +54,17 @@ export default function ToastViewport({
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
 }) {
+  const router = useRouter();
   if (toasts.length === 0) return null;
+
+  const handleActivate = (item: ToastItem) => {
+    if (!item.href && !item.onAction) return;
+    item.onAction?.();
+    onDismiss(item.id);
+    if (item.href) {
+      router.push(item.href);
+    }
+  };
 
   return (
     <div
@@ -65,12 +75,16 @@ export default function ToastViewport({
       {toasts.map((item) => {
         const meta = TOAST_STYLES[item.type];
         const Icon = meta.Icon;
+        const isInteractive = Boolean(item.href || item.onAction);
 
         return (
           <div
             key={item.id}
             role={item.type === "error" ? "alert" : "status"}
-            className={`pointer-events-auto rounded-2xl border p-3.5 flex items-start gap-3 transition-all animate-in fade-in slide-in-from-top-2 duration-200 ${meta.wrapper}`}
+            onClick={isInteractive ? () => handleActivate(item) : undefined}
+            className={`pointer-events-auto rounded-2xl border p-3.5 flex items-start gap-3 transition-all animate-in fade-in slide-in-from-top-2 duration-200 ${
+              isInteractive ? "cursor-pointer hover:shadow-xl" : ""
+            } ${meta.wrapper}`}
           >
             <div
               className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${meta.iconWrap}`}
@@ -88,20 +102,19 @@ export default function ToastViewport({
                 </p>
               )}
               {item.href && (
-                <Link
-                  href={item.href}
-                  onClick={() => onDismiss(item.id)}
-                  className="inline-flex items-center gap-1 mt-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700"
-                >
+                <span className="inline-flex items-center gap-1 mt-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700">
                   <span>View details</span>
                   <ArrowRight className="w-3 h-3" />
-                </Link>
+                </span>
               )}
             </div>
 
             <button
               type="button"
-              onClick={() => onDismiss(item.id)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismiss(item.id);
+              }}
               aria-label="Dismiss notification"
               className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
             >

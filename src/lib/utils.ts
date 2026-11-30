@@ -177,3 +177,8 @@ export function buildErrorPageUrl(options: {
   return qs ? `/error?${qs}` : "/error";
 }
 
+/** Appends a unique soft-delete suffix so unique columns (email, slug, name) can be reused later. */
+export function buildSoftDeletedKey(value: string, id: string): string {
+  return `${value}__deleted__${id}`;
+}
+

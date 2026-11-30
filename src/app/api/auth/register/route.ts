@@ -46,8 +46,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const existing = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
+    const existing = await prisma.user.findFirst({
+      where: { email: normalizedEmail, deletedAt: null },
     });
 
     if (existing) {
@@ -94,8 +94,15 @@ export async function POST(req: NextRequest) {
         type: "success",
         title: "New User Registered",
         message: `${newUser.name} (${newUser.email}) created a new account.`,
-        href: "/admin/users",
+        href: `/admin/users?open=${encodeURIComponent(newUser.id)}`,
         requiredPermission: PERMISSIONS.USERS_READ,
+      },
+      customerNotification: {
+        targetUserId: newUser.id,
+        type: "success",
+        title: "Welcome to PaymentHub",
+        message: "Your account is ready. Explore products or view your receipts anytime.",
+        href: "/#products",
       },
     });
 

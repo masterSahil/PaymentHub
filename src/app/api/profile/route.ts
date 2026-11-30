@@ -20,8 +20,8 @@ export async function PUT(req: NextRequest) {
     const newPassword =
       typeof body?.newPassword === "string" ? body.newPassword : "";
 
-    const user = await prisma.user.findUnique({
-      where: { id: session.userId },
+    const user = await prisma.user.findFirst({
+      where: { id: session.userId, deletedAt: null },
     });
 
     if (!user) {
@@ -110,9 +110,25 @@ export async function PUT(req: NextRequest) {
           type: "info",
           title: "Profile Updated",
           message: `${updatedUser.name} updated their ${changeLabel}.`,
-          href: "/admin/users",
-          requiredPermission: PERMISSIONS.USERS_READ,
+          href:
+            updatedUser.role === "user"
+              ? `/admin/users?open=${encodeURIComponent(updatedUser.id)}`
+              : `/admin/team?tab=members&openMember=${encodeURIComponent(updatedUser.id)}`,
+          requiredPermission:
+            updatedUser.role === "user"
+              ? PERMISSIONS.USERS_READ
+              : PERMISSIONS.TEAM_READ,
         },
+        customerNotification:
+          updatedUser.role === "user"
+            ? {
+                targetUserId: updatedUser.id,
+                type: "info",
+                title: "Account Updated",
+                message: `Your ${changeLabel} was updated successfully.`,
+                href: "/profile",
+              }
+            : false,
       });
     }
 

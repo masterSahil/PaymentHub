@@ -8,16 +8,18 @@ datasource db {
 }
 
 model Role {
-  id          String   @id @default(cuid())
-  name        String   @unique
-  slug        String   @unique
+  id          String    @id @default(cuid())
+  name        String    @unique
+  slug        String    @unique
   description String?
-  permissions String[] @default([])
-  isSystem    Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  permissions String[]  @default([])
+  isSystem    Boolean   @default(false)
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
   users       User[]
 
+  @@index([deletedAt])
   @@map("roles")
 }
 
@@ -31,32 +33,36 @@ model User {
   assignedRole Role?              @relation(fields: [roleId], references: [id], onDelete: SetNull)
   permissions  String[]           @default([])
   isActive     Boolean            @default(true)
+  deletedAt    DateTime?
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
   orders       Order[]
   readReceipts NotificationRead[]
 
   @@index([roleId])
+  @@index([deletedAt])
   @@map("users")
 }
 
 model Product {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   title       String
-  slug        String   @unique
+  slug        String    @unique
   description String
-  features    String[] @default([])
+  features    String[]  @default([])
   price       Float
-  currency    String   @default("INR")
-  badge       String?  @default("")
-  category    String   @default("Hardware")
-  imageUrl    String?  @default("")
-  images      String[] @default([])
-  inStock     Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  currency    String    @default("INR")
+  badge       String?   @default("")
+  category    String    @default("Hardware")
+  imageUrl    String?   @default("")
+  images      String[]  @default([])
+  inStock     Boolean   @default(true)
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
   orders      Order[]
 
+  @@index([deletedAt])
   @@map("products")
 }
 

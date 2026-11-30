@@ -22,8 +22,8 @@ export async function GET(
       );
     }
 
-    const customer = await prisma.user.findUnique({
-      where: { id: trimmedId },
+    const customer = await prisma.user.findFirst({
+      where: { id: trimmedId, deletedAt: null },
       select: {
         id: true,
         name: true,

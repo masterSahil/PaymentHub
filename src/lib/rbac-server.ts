@@ -13,7 +13,11 @@ import type { AuthenticatedSessionUser } from "@/lib/auth";
 
 export const ROLE_WITH_COUNT_INCLUDE = {
   _count: {
-    select: { users: true },
+    select: {
+      users: {
+        where: { deletedAt: null },
+      },
+    },
   },
 } as const;
 
@@ -32,6 +36,7 @@ export const TEAM_MEMBER_SELECT = {
       id: true,
       name: true,
       permissions: true,
+      deletedAt: true,
     },
   },
 } as const;
@@ -59,18 +64,22 @@ export function formatRoleRecord(role: RoleWithCountRecord) {
 }
 
 export function formatTeamMemberRecord(member: TeamMemberRecord) {
+  const activeRole =
+    member.assignedRole && !member.assignedRole.deletedAt
+      ? member.assignedRole
+      : null;
   const effectivePermissions = resolveEffectivePermissions({
     role: member.role,
-    roleId: member.roleId,
-    rolePermissions: member.assignedRole?.permissions,
+    roleId: activeRole ? member.roleId : null,
+    rolePermissions: activeRole?.permissions,
     directPermissions: member.permissions,
   });
   const isSuperAdmin = isSuperAdminUser(member);
   const roleName =
     resolveRoleDisplayName({
       role: member.role,
-      roleId: member.roleId,
-      assignedRoleName: member.assignedRole?.name,
+      roleId: activeRole ? member.roleId : null,
+      assignedRoleName: activeRole?.name,
     }) ?? "Dashboard Only";
 
   return {
@@ -190,6 +199,7 @@ export async function validateRoleInput(input: {
 
   const duplicate = await prisma.role.findFirst({
     where: {
+      deletedAt: null,
       name: { equals: name, mode: "insensitive" },
       ...(input.excludeRoleId ? { id: { not: input.excludeRoleId } } : {}),
     },
@@ -262,8 +272,8 @@ export async function validateTeamRoleAssignment(input: {
       };
     }
 
-    const roleRow = await prisma.role.findUnique({
-      where: { id: targetRoleId },
+    const roleRow = await prisma.role.findFirst({
+      where: { id: targetRoleId, deletedAt: null },
       select: { id: true, permissions: true },
     });
     if (!roleRow) {

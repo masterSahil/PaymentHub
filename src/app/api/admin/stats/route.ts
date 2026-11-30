@@ -74,8 +74,8 @@ export async function GET(req: NextRequest) {
             ...(fetchAll ? {} : { take: 5 }),
           })
         : Promise.resolve([]),
-      prisma.user.count({ where: { role: "user" } }),
-      prisma.product.count(),
+      prisma.user.count({ where: { role: "user", deletedAt: null } }),
+      prisma.product.count({ where: { deletedAt: null } }),
     ]);
 
     let refundsAccepted = 0;

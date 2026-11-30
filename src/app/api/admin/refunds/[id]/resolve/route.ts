@@ -27,7 +27,7 @@ export async function POST(
       where: { id },
       include: {
         order: {
-          select: { invoiceNumber: true },
+          select: { invoiceNumber: true, userId: true },
         },
       },
     });
@@ -64,6 +64,7 @@ export async function POST(
       });
 
       const invoiceLabel = refund.order?.invoiceNumber || refund.orderId;
+      const customerUserId = refund.userId || refund.order?.userId || null;
       await recordActivity({
         req,
         actor: toAuditActor(session),
@@ -84,9 +85,18 @@ export async function POST(
           type: "warning",
           title: "Refund Request Rejected",
           message: `Refund on ${invoiceLabel} was rejected by ${session.name}.`,
-          href: "/admin/refunds",
+          href: `/admin/refunds?open=${encodeURIComponent(updated.id)}`,
           requiredPermission: PERMISSIONS.REFUNDS_READ,
         },
+        customerNotification: customerUserId
+          ? {
+              targetUserId: customerUserId,
+              type: "warning",
+              title: "Refund Request Declined",
+              message: `Your refund request on ${invoiceLabel} was declined. Open order details to view the note.`,
+              href: `/my-orders?open=${encodeURIComponent(refund.orderId)}`,
+            }
+          : false,
       });
 
       return NextResponse.json({
@@ -119,6 +129,7 @@ export async function POST(
       });
 
       const invoiceLabel = refund.order?.invoiceNumber || refund.orderId;
+      const customerUserId = refund.userId || refund.order?.userId || null;
       await recordActivity({
         req,
         actor: toAuditActor(session),
@@ -139,9 +150,18 @@ export async function POST(
           type: "success",
           title: "Refund Approved",
           message: `₹${Number(result.refund.amount).toFixed(2)} refund approved for ${invoiceLabel} by ${session.name}.`,
-          href: "/admin/refunds",
+          href: `/admin/refunds?open=${encodeURIComponent(result.refund.id)}`,
           requiredPermission: PERMISSIONS.REFUNDS_READ,
         },
+        customerNotification: customerUserId
+          ? {
+              targetUserId: customerUserId,
+              type: "success",
+              title: "Refund Approved",
+              message: `Your ₹${Number(result.refund.amount).toFixed(2)} refund for ${invoiceLabel} has been approved.`,
+              href: `/my-orders?open=${encodeURIComponent(refund.orderId)}`,
+            }
+          : false,
       });
 
       return NextResponse.json({

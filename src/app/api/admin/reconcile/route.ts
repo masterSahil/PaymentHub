@@ -14,6 +14,7 @@ import {
   reconcileOrderWithRazorpay,
   runBatchReconciliation,
 } from "@/lib/reconcile";
+import { ADMIN_REFUND_WITH_ORDER_INCLUDE } from "@/lib/refunds";
 import { getErrorMessage } from "@/lib/utils";
 
 export async function GET(req: NextRequest) {
@@ -22,6 +23,34 @@ export async function GET(req: NextRequest) {
     if (auth.errorResponse) return auth.errorResponse;
 
     const sp = req.nextUrl.searchParams;
+    const lookupOrderId = (sp.get("orderId") || "").trim();
+    const lookupRefundId = (sp.get("refundId") || "").trim();
+
+    if (lookupOrderId) {
+      const order = await prisma.order.findUnique({
+        where: { id: lookupOrderId },
+        include: {
+          refunds: {
+            orderBy: { createdAt: "desc" },
+          },
+        },
+      });
+      if (!order) {
+        return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      }
+      return NextResponse.json({ success: true, order });
+    }
+
+    if (lookupRefundId) {
+      const refund = await prisma.refund.findUnique({
+        where: { id: lookupRefundId },
+        include: ADMIN_REFUND_WITH_ORDER_INCLUDE,
+      });
+      if (!refund) {
+        return NextResponse.json({ error: "Refund not found." }, { status: 404 });
+      }
+      return NextResponse.json({ success: true, refund });
+    }
 
     // 1. Pending Orders pagination / search / sort
     const { page: ordersPage, limit: ordersLimit } = parsePaginationParams(sp, {
@@ -183,27 +212,7 @@ export async function GET(req: NextRequest) {
       }),
       prisma.refund.findMany({
         where: refundsWhere,
-        include: {
-          order: {
-            select: {
-              id: true,
-              invoiceNumber: true,
-              amount: true,
-              refundedAmount: true,
-              status: true,
-              razorpayPaymentId: true,
-              paymentDetails: true,
-              user: true,
-              product: true,
-              refunds: {
-                select: {
-                  amount: true,
-                  status: true,
-                },
-              },
-            },
-          },
-        },
+        include: ADMIN_REFUND_WITH_ORDER_INCLUDE,
         orderBy: refundsOrderBy,
         skip: refundsPag.skip,
         take: refundsPag.take,
@@ -280,7 +289,7 @@ export async function POST(req: NextRequest) {
           type: "info",
           title: "Order Reconciled",
           message: `${single.outcome.invoiceNumber || orderId}: ${single.outcome.detail}`,
-          href: "/admin/reconciliation",
+          href: `/admin/reconciliation?openOrder=${encodeURIComponent(orderId)}`,
           requiredPermission: PERMISSIONS.RECONCILIATION_READ,
         },
       });

@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { parsePaginationParams, requirePermission } from "@/lib/api-utils";
 import {
-  buildPaginationResult,
-  parsePaginationParams,
-  requirePermission,
-} from "@/lib/api-utils";
-import { buildAdminNotificationWhere } from "@/lib/notifications";
+  buildAdminNotificationWhere,
+  markNotificationsAsRead,
+  queryNotificationFeed,
+  type MarkNotificationsBody,
+} from "@/lib/notifications";
+import { resolveAdminNotificationHref } from "@/lib/notification-links";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getErrorMessage } from "@/lib/utils";
 
@@ -38,60 +39,19 @@ export async function GET(req: NextRequest) {
       search,
     });
 
-    const [totalCount, unreadCount, totalAllCount] = await Promise.all([
-      prisma.notification.count({ where: filteredWhere }),
-      prisma.notification.count({
-        where: {
-          AND: [
-            baseWhere,
-            { reads: { none: { userId: session.userId } } },
-          ],
-        },
-      }),
-      prisma.notification.count({ where: baseWhere }),
-    ]);
-
-    const pagination = buildPaginationResult(page, limit, totalCount);
-
-    const rows = await prisma.notification.findMany({
-      where: filteredWhere,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      skip: pagination.skip,
-      take: pagination.take,
-      include: {
-        reads: {
-          where: { userId: session.userId },
-          select: { readAt: true },
-        },
-      },
+    const feed = await queryNotificationFeed({
+      userId: session.userId,
+      baseWhere,
+      filteredWhere,
+      page,
+      limit,
+      includeActorName: true,
+      resolveHref: resolveAdminNotificationHref,
     });
-
-    const notifications = rows.map((row) => ({
-      id: row.id,
-      type: row.type,
-      category: row.category,
-      title: row.title,
-      message: row.message,
-      href: row.href,
-      actorName: row.actorName,
-      entityType: row.entityType,
-      entityId: row.entityId,
-      createdAt: row.createdAt,
-      isRead: row.reads.length > 0,
-      readAt: row.reads[0]?.readAt ?? null,
-    }));
 
     return NextResponse.json({
       success: true,
-      notifications,
-      unreadCount,
-      totalAllCount,
-      pagination: {
-        page: pagination.page,
-        limit: pagination.limit,
-        totalCount: pagination.totalCount,
-        totalPages: pagination.totalPages,
-      },
+      ...feed,
     });
   } catch (error: unknown) {
     console.error("[Admin Notifications GET Error]", error);
@@ -108,73 +68,21 @@ export async function PATCH(req: NextRequest) {
     if (auth.errorResponse) return auth.errorResponse;
     const { session } = auth;
 
-    const body = (await req.json().catch(() => ({}))) as {
-      id?: unknown;
-      ids?: unknown;
-      markAll?: unknown;
-    };
-
+    const body = (await req.json().catch(() => ({}))) as MarkNotificationsBody;
     const baseWhere = buildAdminNotificationWhere({
       userId: session.userId,
       permissions: session.permissions,
     });
 
-    let targetIds: string[] = [];
-
-    if (body.markAll === true) {
-      const unreadRows = await prisma.notification.findMany({
-        where: {
-          AND: [
-            baseWhere,
-            { reads: { none: { userId: session.userId } } },
-          ],
-        },
-        select: { id: true },
-      });
-      targetIds = unreadRows.map((r) => r.id);
-    } else {
-      const candidateIds = new Set<string>();
-      if (typeof body.id === "string" && body.id.trim()) {
-        candidateIds.add(body.id.trim());
-      }
-      if (Array.isArray(body.ids)) {
-        for (const item of body.ids) {
-          if (typeof item === "string" && item.trim()) {
-            candidateIds.add(item.trim());
-          }
-        }
-      }
-      if (candidateIds.size > 0) {
-        const visibleRows = await prisma.notification.findMany({
-          where: {
-            AND: [baseWhere, { id: { in: Array.from(candidateIds) } }],
-          },
-          select: { id: true },
-        });
-        targetIds = visibleRows.map((r) => r.id);
-      }
-    }
-
-    if (targetIds.length > 0) {
-      await prisma.notificationRead.createMany({
-        data: targetIds.map((notificationId) => ({
-          notificationId,
-          userId: session.userId,
-        })),
-        skipDuplicates: true,
-      });
-    }
-
-    const unreadCount = await prisma.notification.count({
-      where: {
-        AND: [baseWhere, { reads: { none: { userId: session.userId } } }],
-      },
+    const result = await markNotificationsAsRead({
+      userId: session.userId,
+      baseWhere,
+      body,
     });
 
     return NextResponse.json({
       success: true,
-      markedCount: targetIds.length,
-      unreadCount,
+      ...result,
     });
   } catch (error: unknown) {
     console.error("[Admin Notifications PATCH Error]", error);
@@ -184,4 +92,3 @@ export async function PATCH(req: NextRequest) {
     );
   }
 }
-

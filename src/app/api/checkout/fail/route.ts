@@ -154,9 +154,18 @@ export async function POST(req: NextRequest) {
             type: "success",
             title: !order.userId ? "Guest Order Paid" : "Order Paid",
             message: `${payerLabel} completed payment for ${order.invoiceNumber} (₹${Number(order.amount).toFixed(2)}).`,
-            href: "/admin/orders",
+            href: `/admin/orders?open=${encodeURIComponent(order.id)}`,
             requiredPermission: PERMISSIONS.ORDERS_READ,
           },
+          customerNotification: order.userId
+            ? {
+                targetUserId: order.userId,
+                type: "success",
+                title: "Payment Confirmed",
+                message: `Payment of ₹${Number(order.amount).toFixed(2)} for ${order.invoiceNumber} was confirmed.`,
+                href: `/my-orders?open=${encodeURIComponent(order.id)}`,
+              }
+            : false,
         });
       }
 
@@ -233,9 +242,18 @@ export async function POST(req: NextRequest) {
         type: "error",
         title: "Order Payment Failed",
         message: `Payment failed on ${order.invoiceNumber} (${payerLabel}).`,
-        href: "/admin/orders",
+        href: `/admin/orders?open=${encodeURIComponent(order.id)}`,
         requiredPermission: PERMISSIONS.ORDERS_READ,
       },
+      customerNotification: order.userId
+        ? {
+            targetUserId: order.userId,
+            type: "error",
+            title: "Payment Failed",
+            message: `Payment failed for order ${order.invoiceNumber}. Open to view details.`,
+            href: `/my-orders?open=${encodeURIComponent(order.id)}`,
+          }
+        : false,
     });
 
     return NextResponse.json({

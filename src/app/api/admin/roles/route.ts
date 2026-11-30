@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
     const sortOrder = parseSortOrder(sp.get("sortOrder"));
     const dateFilter = parseDateRangeFilter(sp);
 
-    const conditions: Prisma.RoleWhereInput[] = [];
+    const conditions: Prisma.RoleWhereInput[] = [{ deletedAt: null }];
     if (dateFilter) {
       conditions.push({ createdAt: dateFilter });
     }
@@ -140,7 +140,7 @@ export async function POST(req: NextRequest) {
         type: "success",
         title: "Role Created",
         message: `${auth.session.name} created role "${role.name}".`,
-        href: "/admin/team",
+        href: `/admin/team?tab=roles&openRole=${encodeURIComponent(role.id)}`,
         requiredPermission: PERMISSIONS.TEAM_READ,
       },
     });

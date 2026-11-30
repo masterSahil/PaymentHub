@@ -19,6 +19,7 @@ export interface ToastItem {
   title: string;
   message?: string;
   href?: string | null;
+  onAction?: () => void;
   durationMs: number;
 }
 
@@ -27,6 +28,7 @@ export interface ShowToastOptions {
   title: string;
   message?: string;
   href?: string | null;
+  onAction?: () => void;
   durationMs?: number;
 }
 
@@ -79,6 +81,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         title: options.title,
         message: options.message,
         href: options.href ?? null,
+        onAction: options.onAction,
         durationMs,
       };
 

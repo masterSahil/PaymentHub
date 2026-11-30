@@ -10,6 +10,7 @@ import {
   requirePermission,
 } from "@/lib/api-utils";
 import { PERMISSIONS } from "@/lib/permissions";
+import { ADMIN_REFUND_WITH_ORDER_INCLUDE } from "@/lib/refunds";
 import { getErrorMessage } from "@/lib/utils";
 
 type RefundSortKey =
@@ -56,6 +57,38 @@ export async function GET(req: NextRequest) {
     if (auth.errorResponse) return auth.errorResponse;
 
     const searchParams = req.nextUrl.searchParams;
+    const lookupId = (searchParams.get("id") || "").trim();
+    const lookupRzpRefundId = (
+      searchParams.get("razorpayRefundId") || ""
+    ).trim();
+    const lookupOrderId = (searchParams.get("orderId") || "").trim();
+
+    if (lookupId || lookupRzpRefundId || lookupOrderId) {
+      const lookupWhere: Prisma.RefundWhereInput = lookupId
+        ? { id: lookupId }
+        : lookupRzpRefundId
+        ? { razorpayRefundId: lookupRzpRefundId }
+        : { orderId: lookupOrderId };
+
+      const refund = await prisma.refund.findFirst({
+        where: lookupWhere,
+        orderBy: { createdAt: "desc" },
+        include: ADMIN_REFUND_WITH_ORDER_INCLUDE,
+      });
+
+      if (!refund) {
+        return NextResponse.json(
+          { error: "Refund record not found." },
+          { status: 404 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        refund,
+      });
+    }
+
     const fetchAll = searchParams.get("all") === "true";
     const statusFilter = (searchParams.get("status") || "").trim();
     const search = (searchParams.get("search") || "").trim();
@@ -140,27 +173,7 @@ export async function GET(req: NextRequest) {
 
     const refunds = await prisma.refund.findMany({
       where,
-      include: {
-        order: {
-          select: {
-            id: true,
-            invoiceNumber: true,
-            amount: true,
-            refundedAmount: true,
-            status: true,
-            razorpayPaymentId: true,
-            paymentDetails: true,
-            user: true,
-            product: true,
-            refunds: {
-              select: {
-                amount: true,
-                status: true,
-              },
-            },
-          },
-        },
-      },
+      include: ADMIN_REFUND_WITH_ORDER_INCLUDE,
       orderBy: buildRefundOrderBy(sortBy, sortOrder),
       ...(fetchAll ? {} : { skip: pagination.skip, take: pagination.take }),
     });
