@@ -8,6 +8,7 @@ import { TableSkeleton } from "@/components/Skeletons";
 import AdminDataTable, { type AdminColumnMeta } from "@/components/ui/AdminDataTable";
 import CopyButton from "@/components/ui/CopyButton";
 import DateRangeFilter from "@/components/ui/DateRangeFilter";
+import RefreshButton from "@/components/ui/RefreshButton";
 import SearchInput from "@/components/ui/SearchInput";
 import ActionMenu from "@/components/ui/ActionMenu";
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
@@ -27,9 +28,12 @@ import {
   type DateRangeValue,
   useAdminTableState,
 } from "@/hooks/useAdminTableState";
+import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { downloadCsvFile } from "@/lib/csv";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import {
   computeClientRefundSummary,
   getOrderStatusMeta,
@@ -58,7 +62,8 @@ async function fetchAdminOrdersData(
   sortBy: string,
   sortOrder: "asc" | "desc",
   dateRange: DateRangeValue,
-  all = false
+  all = false,
+  signal?: AbortSignal
 ) {
   const params = new URLSearchParams({
     sortBy,
@@ -74,11 +79,17 @@ async function fetchAdminOrdersData(
     params.set("search", search);
   }
   appendDateRangeParams(params, dateRange);
-  const res = await fetch(`/api/admin/orders?${params.toString()}`, {
-    cache: "no-store",
-  });
-  const data = await res.json();
-  if (!res.ok) {
+  const { ok, data } = await fetchJsonWithTimeout<{
+    orders?: AdminOrderRow[];
+    pagination?: {
+      page: number;
+      limit: number;
+      totalCount: number;
+      totalPages: number;
+    };
+    error?: string;
+  }>(`/api/admin/orders?${params.toString()}`, { signal });
+  if (!ok) {
     throw new Error(data.error || "Failed to load orders.");
   }
   return data;
@@ -100,6 +111,10 @@ function AdminOrdersContent() {
     applyPagination,
     loading,
     setLoading,
+    refreshing,
+    setRefreshing,
+    refreshKey,
+    triggerRefresh,
     onSortingChange,
     onPageChange,
     onLimitChange,
@@ -124,6 +139,20 @@ function AdminOrdersContent() {
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const { user } = useAuth();
+  const canIssueRefund = hasPermission(
+    user?.permissions,
+    PERMISSIONS.ORDERS_REFUND
+  );
+  const canSyncOrders = hasPermission(
+    user?.permissions,
+    PERMISSIONS.RECONCILIATION_RUN
+  );
+  const canViewRefunds = hasPermission(
+    user?.permissions,
+    PERMISSIONS.REFUNDS_READ
+  );
+
   const appToast = useToast();
   const { refreshNotifications } = useAdminNotifications();
 
@@ -150,30 +179,50 @@ function AdminOrdersContent() {
   }, [page, limit, debouncedSearch, sortBy, sortOrder, dateRange, applyPagination, setLoading]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetchAdminOrdersData(page, limit, debouncedSearch, sortBy, sortOrder, dateRange)
+    const controller = new AbortController();
+    fetchAdminOrdersData(
+      page,
+      limit,
+      debouncedSearch,
+      sortBy,
+      sortOrder,
+      dateRange,
+      false,
+      controller.signal
+    )
       .then((data) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (Array.isArray(data.orders)) setOrders(data.orders);
         if (data.pagination) applyPagination(data.pagination);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setToast({
-            type: "error",
-            message: getErrorMessage(err, "Failed to load orders."),
-          });
-        }
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setToast({
+          type: "error",
+          message: getErrorMessage(err, "Failed to load orders."),
+        });
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setLoading(false);
+          setRefreshing(false);
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [page, limit, debouncedSearch, sortBy, sortOrder, dateRange, applyPagination, setLoading]);
+  }, [
+    page,
+    limit,
+    debouncedSearch,
+    sortBy,
+    sortOrder,
+    dateRange,
+    refreshKey,
+    applyPagination,
+    setLoading,
+    setRefreshing,
+  ]);
 
   const openDirectRefundDrawer = useCallback((order: AdminOrderRow) => {
     const summary = computeClientRefundSummary(
@@ -372,14 +421,19 @@ function AdminOrdersContent() {
           return (
             <div className="flex flex-col items-start gap-1">
               <OrderStatusBadge status={order.status} />
-              {refundSummary.hasOpenRefund && (
-                <Link
-                  href="/admin/refunds"
-                  className="text-xs font-semibold text-amber-700 hover:underline"
-                >
-                  Appeal Open →
-                </Link>
-              )}
+              {refundSummary.hasOpenRefund &&
+                (canViewRefunds ? (
+                  <Link
+                    href="/admin/refunds"
+                    className="text-xs font-semibold text-amber-700 hover:underline"
+                  >
+                    Appeal Open →
+                  </Link>
+                ) : (
+                  <span className="text-xs font-semibold text-amber-700">
+                    Appeal Open
+                  </span>
+                ))}
             </div>
           );
         },
@@ -439,14 +493,17 @@ function AdminOrdersContent() {
                   onClick: () => openDirectRefundDrawer(order),
                   icon: <RotateCcw className="w-3.5 h-3.5" />,
                   variant: "primary",
-                  hidden: !canDirectRefund,
+                  hidden: !canDirectRefund || !canIssueRefund,
                 },
                 {
                   label: "Sync with Razorpay",
                   onClick: () => handleSyncOrderStatus(order.id),
                   icon: <RefreshCw className="w-3.5 h-3.5" />,
                   variant: "primary",
-                  hidden: statusLower !== "pending" || !order.razorpayOrderId,
+                  hidden:
+                    !canSyncOrders ||
+                    statusLower !== "pending" ||
+                    !order.razorpayOrderId,
                 },
               ]}
             />
@@ -454,7 +511,13 @@ function AdminOrdersContent() {
         },
       },
     ],
-    [openDirectRefundDrawer, handleSyncOrderStatus]
+    [
+      canIssueRefund,
+      canSyncOrders,
+      canViewRefunds,
+      openDirectRefundDrawer,
+      handleSyncOrderStatus,
+    ]
   );
 
   const handleExportCsv = useCallback(async () => {
@@ -543,17 +606,27 @@ function AdminOrdersContent() {
         onSortingChange={onSortingChange}
         onRowClick={(row) => setDetailOrder(row)}
         toolbar={
-          <div className="flex flex-wrap items-center gap-2.5">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder="Search invoice, customer, payment ID..."
-              className="w-full sm:w-80"
-            />
-            <DateRangeFilter
-              ariaLabel="Filter orders by date"
-              value={dateRange}
-              onChange={onDateRangeChange}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder="Search invoice, customer, payment ID..."
+                className="w-full sm:w-80"
+              />
+              <DateRangeFilter
+                ariaLabel="Filter orders by date"
+                value={dateRange}
+                onChange={onDateRangeChange}
+              />
+            </div>
+
+            <RefreshButton
+              refreshing={refreshing}
+              disabled={loading}
+              ariaLabel="Refresh orders"
+              title="Refresh orders"
+              onClick={() => triggerRefresh(() => setOrders([]))}
             />
           </div>
         }
@@ -574,11 +647,17 @@ function AdminOrdersContent() {
       <OrderDetailDrawer
         order={detailOrder}
         onClose={() => setDetailOrder(null)}
-        onIssueRefund={(order) => openDirectRefundDrawer(order)}
-        onSync={(orderId) => {
-          setDetailOrder(null);
-          void handleSyncOrderStatus(orderId);
-        }}
+        onIssueRefund={
+          canIssueRefund ? (order) => openDirectRefundDrawer(order) : undefined
+        }
+        onSync={
+          canSyncOrders
+            ? (orderId) => {
+                setDetailOrder(null);
+                void handleSyncOrderStatus(orderId);
+              }
+            : undefined
+        }
       />
 
       {/* Direct Refund Slide-Over Drawer */}

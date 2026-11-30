@@ -29,17 +29,40 @@ export async function GET(req: NextRequest) {
 
     const sp = req.nextUrl.searchParams;
     const { page, limit } = parsePaginationParams(sp);
+    const search = (sp.get("search") || "").trim();
     const sortBy = parseSortKey(sp.get("sortBy"), MY_ORDER_SORT_KEYS, "createdAt");
     const sortOrder = parseSortOrder(sp.get("sortOrder"));
     const dateFilter = parseDateRangeFilter(sp);
 
-    const where: Prisma.OrderWhereInput = {
-      OR: [
-        { userId: session.userId },
-        { user: { path: ["userId"], equals: session.userId } },
-      ],
-      ...(dateFilter ? { createdAt: dateFilter } : {}),
-    };
+    const conditions: Prisma.OrderWhereInput[] = [
+      {
+        OR: [
+          { userId: session.userId },
+          { user: { path: ["userId"], equals: session.userId } },
+        ],
+      },
+    ];
+    if (dateFilter) {
+      conditions.push({ createdAt: dateFilter });
+    }
+    if (search) {
+      const normalizedStatus = search.toLowerCase().replace(/\s+/g, "_");
+      const numericSearch = Number(search);
+      const hasNumeric = Number.isFinite(numericSearch) && numericSearch > 0;
+      conditions.push({
+        OR: [
+          { invoiceNumber: { contains: search, mode: "insensitive" } },
+          { razorpayOrderId: { contains: search, mode: "insensitive" } },
+          { razorpayPaymentId: { contains: search, mode: "insensitive" } },
+          { status: { contains: normalizedStatus, mode: "insensitive" } },
+          { productRef: { is: { title: { contains: search, mode: "insensitive" } } } },
+          { product: { path: ["title"], string_contains: search, mode: "insensitive" } },
+          ...(hasNumeric ? [{ amount: numericSearch }] : []),
+        ],
+      });
+    }
+
+    const where: Prisma.OrderWhereInput = { AND: conditions };
 
     const totalCount = await prisma.order.count({ where });
     const pagination = buildPaginationResult(page, limit, totalCount);

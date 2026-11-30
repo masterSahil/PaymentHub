@@ -19,6 +19,7 @@ import SearchInput from "@/components/ui/SearchInput";
 import ActionMenu from "@/components/ui/ActionMenu";
 import CopyButton from "@/components/ui/CopyButton";
 import DateRangeFilter from "@/components/ui/DateRangeFilter";
+import RefreshButton from "@/components/ui/RefreshButton";
 import { FormAlert } from "@/components/ui/FormField";
 import { OrderStatusBadge, RefundStatusBadge } from "@/components/ui/StatusBadge";
 import OrderDetailDrawer, {
@@ -37,9 +38,12 @@ import {
   useTableControls,
   type TablePaginationState,
 } from "@/hooks/useAdminTableState";
+import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { DEFAULT_ADMIN_PAGE_LIMIT, MAX_ADMIN_PAGE_LIMIT } from "@/lib/constants";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { formatDateParts, formatINR, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -127,24 +131,40 @@ function AdminReconciliationContent() {
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const { user } = useAuth();
+  const canRunSync = hasPermission(
+    user?.permissions,
+    PERMISSIONS.RECONCILIATION_RUN
+  );
   const appToast = useToast();
   const { refreshNotifications } = useAdminNotifications();
 
   const {
     setLoading: setOrdersLoading,
+    setRefreshing: setOrdersRefreshing,
     applyPagination: applyOrdersPagination,
   } = ordersTable;
   const {
     setLoading: setRefundsLoading,
+    setRefreshing: setRefundsRefreshing,
     applyPagination: applyRefundsPagination,
   } = refundsTable;
   const {
     setLoading: setWebhooksLoading,
+    setRefreshing: setWebhooksRefreshing,
     applyPagination: applyWebhooksPagination,
   } = webhooksTable;
 
   const loading =
     ordersTable.loading || refundsTable.loading || webhooksTable.loading;
+  const refreshingAny =
+    ordersTable.refreshing ||
+    refundsTable.refreshing ||
+    webhooksTable.refreshing;
+  const refreshTrigger =
+    ordersTable.refreshKey +
+    refundsTable.refreshKey +
+    webhooksTable.refreshKey;
 
   const setAllLoading = useCallback(
     (nextLoading: boolean) => {
@@ -173,18 +193,7 @@ function AdminReconciliationContent() {
       next.set("ordersSortBy", oSort.id);
       next.set("ordersSortOrder", oSort.desc ? "desc" : "asc");
     }
-    if (ordersTable.dateRange.preset !== "all") {
-      next.set("ordersDateRange", ordersTable.dateRange.preset);
-      if (
-        ordersTable.dateRange.preset === "custom" &&
-        ordersTable.dateRange.startDate
-      ) {
-        next.set("ordersStartDate", ordersTable.dateRange.startDate);
-        if (ordersTable.dateRange.endDate) {
-          next.set("ordersEndDate", ordersTable.dateRange.endDate);
-        }
-      }
-    }
+    appendDateRangeParams(next, ordersTable.dateRange, "orders", false);
 
     if (refundsTable.page > 1) next.set("refundsPage", String(refundsTable.page));
     if (refundsTable.limit !== DEFAULT_ADMIN_PAGE_LIMIT) {
@@ -197,18 +206,7 @@ function AdminReconciliationContent() {
       next.set("refundsSortBy", rSort.id);
       next.set("refundsSortOrder", rSort.desc ? "desc" : "asc");
     }
-    if (refundsTable.dateRange.preset !== "all") {
-      next.set("refundsDateRange", refundsTable.dateRange.preset);
-      if (
-        refundsTable.dateRange.preset === "custom" &&
-        refundsTable.dateRange.startDate
-      ) {
-        next.set("refundsStartDate", refundsTable.dateRange.startDate);
-        if (refundsTable.dateRange.endDate) {
-          next.set("refundsEndDate", refundsTable.dateRange.endDate);
-        }
-      }
-    }
+    appendDateRangeParams(next, refundsTable.dateRange, "refunds", false);
 
     if (webhooksTable.page > 1) {
       next.set("webhooksPage", String(webhooksTable.page));
@@ -223,18 +221,7 @@ function AdminReconciliationContent() {
       next.set("webhooksSortBy", wSort.id);
       next.set("webhooksSortOrder", wSort.desc ? "desc" : "asc");
     }
-    if (webhooksTable.dateRange.preset !== "all") {
-      next.set("webhooksDateRange", webhooksTable.dateRange.preset);
-      if (
-        webhooksTable.dateRange.preset === "custom" &&
-        webhooksTable.dateRange.startDate
-      ) {
-        next.set("webhooksStartDate", webhooksTable.dateRange.startDate);
-        if (webhooksTable.dateRange.endDate) {
-          next.set("webhooksEndDate", webhooksTable.dateRange.endDate);
-        }
-      }
-    }
+    appendDateRangeParams(next, webhooksTable.dateRange, "webhooks", false);
 
     const nextStr = next.toString();
     const currStr = searchParams.toString();
@@ -362,12 +349,14 @@ function AdminReconciliationContent() {
 
   const loadData = useCallback(async () => {
     try {
-      const res = await fetch(`/api/admin/reconcile?${buildQueryString()}`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to load reconciliation queue.");
+      const { ok, data } = await fetchJsonWithTimeout<Record<string, unknown>>(
+        `/api/admin/reconcile?${buildQueryString()}`
+      );
+      if (!ok) {
+        throw new Error(
+          (typeof data.error === "string" && data.error) ||
+            "Failed to load reconciliation queue."
+        );
       }
       applyData(data);
     } catch (err: unknown) {
@@ -377,41 +366,69 @@ function AdminReconciliationContent() {
       });
     } finally {
       setAllLoading(false);
+      setOrdersRefreshing(false);
+      setRefundsRefreshing(false);
+      setWebhooksRefreshing(false);
     }
-  }, [buildQueryString, applyData, setAllLoading]);
+  }, [
+    buildQueryString,
+    applyData,
+    setAllLoading,
+    setOrdersRefreshing,
+    setRefundsRefreshing,
+    setWebhooksRefreshing,
+  ]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/admin/reconcile?${buildQueryString()}`, {
-      cache: "no-store",
-    })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || "Failed to load reconciliation queue.");
+    void refreshTrigger;
+    const controller = new AbortController();
+    fetchJsonWithTimeout<Record<string, unknown>>(
+      `/api/admin/reconcile?${buildQueryString()}`,
+      { signal: controller.signal }
+    )
+      .then(({ ok, data }) => {
+        if (!ok) {
+          throw new Error(
+            (typeof data.error === "string" && data.error) ||
+              "Failed to load reconciliation queue."
+          );
         }
-        return data;
-      })
-      .then((data) => {
-        if (!cancelled) applyData(data);
+        if (!controller.signal.aborted) {
+          applyData(data);
+        }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
+        if (controller.signal.aborted && isAbortError(err)) return;
+        if (!controller.signal.aborted) {
           setToast({
             type: "error",
-            message: getErrorMessage(err, "Failed to load reconciliation queue."),
+            message: getErrorMessage(
+              err,
+              "Failed to load reconciliation queue."
+            ),
           });
         }
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setAllLoading(false);
+          setOrdersRefreshing(false);
+          setRefundsRefreshing(false);
+          setWebhooksRefreshing(false);
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [buildQueryString, applyData, setAllLoading]);
+  }, [
+    refreshTrigger,
+    buildQueryString,
+    applyData,
+    setAllLoading,
+    setOrdersRefreshing,
+    setRefundsRefreshing,
+    setWebhooksRefreshing,
+  ]);
 
   const handleRunSync = useCallback(
     async (orderId?: string) => {
@@ -548,7 +565,7 @@ function AdminReconciliationContent() {
                   onClick: () => handleRunSync(order.id),
                   icon: <RefreshCw className="w-3.5 h-3.5" />,
                   variant: "primary",
-                  hidden: !order.razorpayOrderId,
+                  hidden: !canRunSync || !order.razorpayOrderId,
                 },
                 {
                   label: "View Receipt",
@@ -561,7 +578,7 @@ function AdminReconciliationContent() {
         },
       },
     ],
-    [handleRunSync]
+    [canRunSync, handleRunSync]
   );
 
   const pendingRefundColumns = useMemo<ColumnDef<ReconcilePendingRefund, unknown>[]>(
@@ -641,6 +658,7 @@ function AdminReconciliationContent() {
                   onClick: () => handleRunSync(ref.orderId),
                   icon: <RefreshCw className="w-3.5 h-3.5" />,
                   variant: "primary",
+                  hidden: !canRunSync,
                 },
                 {
                   label: "View Receipt",
@@ -653,7 +671,7 @@ function AdminReconciliationContent() {
         },
       },
     ],
-    [handleRunSync]
+    [canRunSync, handleRunSync]
   );
 
   const webhookColumns = useMemo<ColumnDef<ReconcileWebhookLog, unknown>[]>(
@@ -732,15 +750,17 @@ function AdminReconciliationContent() {
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={syncing || loading}
-          onClick={() => handleRunSync()}
-          className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-2 shadow-xs transition-colors cursor-pointer disabled:opacity-60 self-start"
-        >
-          <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
-          <span>{syncing ? "Syncing Razorpay..." : "Run Razorpay Sync Now"}</span>
-        </button>
+        {canRunSync && (
+          <button
+            type="button"
+            disabled={syncing || loading}
+            onClick={() => handleRunSync()}
+            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-2 shadow-xs transition-colors cursor-pointer disabled:opacity-60 self-start"
+          >
+            <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
+            <span>{syncing ? "Syncing Razorpay..." : "Run Razorpay Sync Now"}</span>
+          </button>
+        )}
       </div>
 
       {toast && (
@@ -815,6 +835,18 @@ function AdminReconciliationContent() {
               value={ordersTable.dateRange}
               onChange={ordersTable.onDateRangeChange}
             />
+            <div className="ml-auto">
+              <RefreshButton
+                refreshing={ordersTable.refreshing}
+                disabled={loading || refreshingAny}
+                onClick={() => {
+                  if (loading || refreshingAny) return;
+                  ordersTable.triggerRefresh(() => setPendingOrders([]));
+                }}
+                ariaLabel="Refresh pending orders"
+                title="Refresh pending orders"
+              />
+            </div>
           </div>
         }
         pagination={{
@@ -857,6 +889,16 @@ function AdminReconciliationContent() {
                 value={refundsTable.dateRange}
                 onChange={refundsTable.onDateRangeChange}
               />
+              <RefreshButton
+                refreshing={refundsTable.refreshing}
+                disabled={loading || refreshingAny}
+                onClick={() => {
+                  if (loading || refreshingAny) return;
+                  refundsTable.triggerRefresh(() => setPendingRefunds([]));
+                }}
+                ariaLabel="Refresh processing refunds"
+                title="Refresh processing refunds"
+              />
             </div>
           }
           pagination={{
@@ -897,6 +939,16 @@ function AdminReconciliationContent() {
                 value={webhooksTable.dateRange}
                 onChange={webhooksTable.onDateRangeChange}
               />
+              <RefreshButton
+                refreshing={webhooksTable.refreshing}
+                disabled={loading || refreshingAny}
+                onClick={() => {
+                  if (loading || refreshingAny) return;
+                  webhooksTable.triggerRefresh(() => setWebhookLogs([]));
+                }}
+                ariaLabel="Refresh webhook logs"
+                title="Refresh webhook logs"
+              />
             </div>
           }
           pagination={{
@@ -918,20 +970,28 @@ function AdminReconciliationContent() {
         order={detailOrder}
         onClose={() => setDetailOrder(null)}
         syncing={syncing}
-        onSync={(orderId) => {
-          setDetailOrder(null);
-          void handleRunSync(orderId);
-        }}
+        onSync={
+          canRunSync
+            ? (orderId) => {
+                setDetailOrder(null);
+                void handleRunSync(orderId);
+              }
+            : undefined
+        }
       />
 
       <RefundDetailDrawer
         refund={detailRefund}
         onClose={() => setDetailRefund(null)}
         syncing={syncing}
-        onSync={(orderId) => {
-          setDetailRefund(null);
-          void handleRunSync(orderId);
-        }}
+        onSync={
+          canRunSync
+            ? (orderId) => {
+                setDetailRefund(null);
+                void handleRunSync(orderId);
+              }
+            : undefined
+        }
       />
 
       <WebhookLogDetailDrawer

@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ScrollText,
   Bell,
+  ShieldCheck,
   ChevronsLeft,
   ChevronsRight,
 } from "lucide-react";
@@ -129,6 +130,12 @@ const NAV_SECTIONS: NavSection[] = [
         href: "/admin/audit-logs",
         icon: ScrollText,
         requiredPermission: PERMISSIONS.AUDIT_LOGS_READ,
+      },
+      {
+        label: "Team & Roles",
+        href: "/admin/team",
+        icon: ShieldCheck,
+        requiredPermission: PERMISSIONS.TEAM_READ,
       },
       {
         label: "Settings",

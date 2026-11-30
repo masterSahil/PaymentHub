@@ -59,6 +59,7 @@ const ROUTE_LABELS: Record<string, string> = {
   "/admin/reconciliation": "Reconciliation",
   "/admin/notifications": "Notifications",
   "/admin/audit-logs": "Audit Logs",
+  "/admin/team": "Team & Roles",
   "/admin/settings": "Settings",
 };
 
@@ -126,6 +127,14 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     icon: ScrollText,
     keywords: "audit logs history security trail login",
     requiredPermission: PERMISSIONS.AUDIT_LOGS_READ,
+  },
+  {
+    label: "Team & Roles",
+    group: "Observability & System",
+    href: "/admin/team",
+    icon: ShieldCheck,
+    keywords: "team admins roles permissions rbac staff",
+    requiredPermission: PERMISSIONS.TEAM_READ,
   },
   {
     label: "Settings",

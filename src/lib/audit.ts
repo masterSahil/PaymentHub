@@ -9,6 +9,7 @@ export type AuditCategory =
   | "order"
   | "refund"
   | "reconciliation"
+  | "team"
   | "system";
 
 export type AuditStatus = "success" | "failure" | "warning";

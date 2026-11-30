@@ -213,7 +213,7 @@ function validateAndNormalizeProductInput(
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await requirePermission(PERMISSIONS.PRODUCTS_WRITE);
+    const auth = await requirePermission(PERMISSIONS.PRODUCTS_CREATE);
     if (auth.errorResponse) return auth.errorResponse;
 
     const body: unknown = await req.json();

@@ -60,7 +60,8 @@ export function parseDateRangeFromParams(
 export function appendDateRangeParams(
   params: URLSearchParams,
   dateRange: DateRangeValue,
-  prefix = ""
+  prefix = "",
+  includeTzOffset = true
 ): void {
   if (dateRange.preset === "all") return;
   const rangeKey = prefix ? `${prefix}DateRange` : "dateRange";
@@ -74,7 +75,7 @@ export function appendDateRangeParams(
       params.set(endKey, dateRange.endDate);
     }
   }
-  if (typeof window !== "undefined") {
+  if (includeTzOffset && typeof window !== "undefined") {
     params.set("tzOffset", String(new Date().getTimezoneOffset()));
   }
 }
@@ -125,6 +126,8 @@ export function useTableControls({
     totalPages: 1,
   });
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     const trimmed = search.trim();
@@ -167,6 +170,17 @@ export function useTableControls({
     setDateRange(next);
   }, []);
 
+  const triggerRefresh = useCallback(
+    (onBeforeRefresh?: () => void) => {
+      if (refreshing || loading) return;
+      onBeforeRefresh?.();
+      setRefreshing(true);
+      setLoading(true);
+      setRefreshKey((k) => k + 1);
+    },
+    [loading, refreshing]
+  );
+
   const applyPagination = useCallback(
     (next: TablePaginationState, syncPageState = true) => {
       setPagination(next);
@@ -197,6 +211,10 @@ export function useTableControls({
     applyPagination,
     loading,
     setLoading,
+    refreshing,
+    setRefreshing,
+    refreshKey,
+    triggerRefresh,
     onSortingChange,
     onPageChange,
     onLimitChange,
@@ -260,18 +278,7 @@ export function useAdminTableState({
     if (controls.debouncedSearch) {
       next.set("search", controls.debouncedSearch);
     }
-    if (controls.dateRange.preset !== "all") {
-      next.set("dateRange", controls.dateRange.preset);
-      if (
-        controls.dateRange.preset === "custom" &&
-        controls.dateRange.startDate
-      ) {
-        next.set("startDate", controls.dateRange.startDate);
-        if (controls.dateRange.endDate) {
-          next.set("endDate", controls.dateRange.endDate);
-        }
-      }
-    }
+    appendDateRangeParams(next, controls.dateRange, "", false);
     const parsedExtra = JSON.parse(extraParamsKey) as Record<string, string>;
     for (const [key, value] of Object.entries(parsedExtra)) {
       if (value) next.set(key, value);

@@ -2,12 +2,14 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import type { ColumnDef, SortingState } from "@tanstack/react-table";
+import type { ColumnDef } from "@tanstack/react-table";
 import { Download, ArrowRight, Package, RotateCcw, Eye } from "lucide-react";
 import AdminDataTable, { type AdminColumnMeta } from "@/components/ui/AdminDataTable";
 import ActionMenu from "@/components/ui/ActionMenu";
 import CopyButton from "@/components/ui/CopyButton";
 import DateRangeFilter from "@/components/ui/DateRangeFilter";
+import RefreshButton from "@/components/ui/RefreshButton";
+import SearchInput from "@/components/ui/SearchInput";
 import { FormAlert } from "@/components/ui/FormField";
 import { OrderStatusBadge } from "@/components/ui/StatusBadge";
 import OrderDetailDrawer, {
@@ -19,9 +21,11 @@ import { useToast } from "@/context/ToastContext";
 import {
   appendDateRangeParams,
   type DateRangeValue,
+  useTableControls,
 } from "@/hooks/useAdminTableState";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
 import { computeClientRefundSummary } from "@/lib/refund-status";
-import { formatDateParts, formatINR } from "@/lib/utils";
+import { formatDateParts, formatINR, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +37,8 @@ type ReceiptOrder = OrderDetailRecord & {
 
 async function fetchMyOrdersData(
   page: number,
+  limit: number,
+  search: string,
   sortBy: string,
   sortOrder: "asc" | "desc",
   dateRange: DateRangeValue,
@@ -40,22 +46,29 @@ async function fetchMyOrdersData(
 ) {
   const params = new URLSearchParams({
     page: String(page),
-    limit: String(PAGE_LIMIT),
+    limit: String(limit),
     sortBy,
     sortOrder,
   });
+  if (search) params.set("search", search);
   appendDateRangeParams(params, dateRange);
 
-  const res = await fetch(`/api/orders/my-orders?${params.toString()}`, {
-    signal,
-    cache: "no-store",
-  });
-  const data = await res.json();
-  if (!res.ok) {
+  const { ok, status, data } = await fetchJsonWithTimeout<{
+    orders?: ReceiptOrder[];
+    pagination?: {
+      page: number;
+      limit: number;
+      totalCount: number;
+      totalPages: number;
+    };
+    error?: string;
+  }>(`/api/orders/my-orders?${params.toString()}`, { signal });
+
+  if (!ok) {
     const err = new Error(data.error || "Failed to load receipts.") as Error & {
       status?: number;
     };
-    err.status = res.status;
+    err.status = status;
     throw err;
   }
   return data;
@@ -64,24 +77,32 @@ async function fetchMyOrdersData(
 export default function MyReceiptsPage() {
   const { refreshAuth } = useAuth();
   const appToast = useToast();
-  const [orders, setOrders] = useState<ReceiptOrder[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(1);
-  const [sorting, setSorting] = useState<SortingState>([
-    { id: "createdAt", desc: true },
-  ]);
-  const [dateRange, setDateRange] = useState<DateRangeValue>({
-    preset: "all",
-    startDate: "",
-    endDate: "",
-  });
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: PAGE_LIMIT,
-    totalCount: 0,
-    totalPages: 1,
-  });
 
+  const {
+    page,
+    limit,
+    search,
+    setSearch,
+    debouncedSearch,
+    dateRange,
+    onDateRangeChange,
+    sorting,
+    sortBy,
+    sortOrder,
+    pagination,
+    applyPagination,
+    loading,
+    setLoading,
+    refreshing,
+    setRefreshing,
+    refreshKey,
+    triggerRefresh,
+    onSortingChange,
+    onPageChange,
+    onLimitChange,
+  } = useTableControls({ initialLimit: PAGE_LIMIT });
+
+  const [orders, setOrders] = useState<ReceiptOrder[]>([]);
   const [detailOrder, setDetailOrder] = useState<ReceiptOrder | null>(null);
   const [refundTarget, setRefundTarget] = useState<{
     orderId: string;
@@ -90,56 +111,58 @@ export default function MyReceiptsPage() {
     alreadyRefunded: number;
     remainingRefundable: number;
   } | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const activeSort = sorting[0];
-  const sortBy = activeSort?.id || "createdAt";
-  const sortOrder: "asc" | "desc" = activeSort
-    ? activeSort.desc
-      ? "desc"
-      : "asc"
-    : "desc";
-
-  const fetchOrders = useCallback(async () => {
-    try {
-      const data = await fetchMyOrdersData(page, sortBy, sortOrder, dateRange);
-      if (Array.isArray(data.orders)) setOrders(data.orders);
-      if (data.pagination) setPagination(data.pagination);
-    } catch (err: unknown) {
-      if ((err as { status?: number })?.status === 401) {
-        await refreshAuth();
-        return;
-      }
-      console.error("[My Orders Fetch Error]", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [page, sortBy, sortOrder, dateRange, refreshAuth]);
+  const [toast, setToast] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchMyOrdersData(page, sortBy, sortOrder, dateRange, controller.signal)
+    fetchMyOrdersData(
+      page,
+      limit,
+      debouncedSearch,
+      sortBy,
+      sortOrder,
+      dateRange,
+      controller.signal
+    )
       .then((data) => {
+        if (controller.signal.aborted) return;
         if (Array.isArray(data.orders)) setOrders(data.orders);
-        if (data.pagination) setPagination(data.pagination);
+        if (data.pagination) applyPagination(data.pagination);
       })
       .catch((err: unknown) => {
-        const isAbort = err instanceof Error && err.name === "AbortError";
-        if (!isAbort) {
-          if ((err as { status?: number })?.status === 401) {
-            void refreshAuth();
-            return;
-          }
-          console.error("[My Orders Fetch Error]", err);
+        if (controller.signal.aborted || isAbortError(err)) return;
+        if ((err as { status?: number })?.status === 401) {
+          void refreshAuth();
+          return;
         }
+        setToast({
+          type: "error",
+          message: getErrorMessage(err, "Failed to load receipts."),
+        });
       })
       .finally(() => {
         if (!controller.signal.aborted) {
           setLoading(false);
+          setRefreshing(false);
         }
       });
     return () => controller.abort();
-  }, [page, sortBy, sortOrder, dateRange, refreshAuth]);
+  }, [
+    page,
+    limit,
+    debouncedSearch,
+    sortBy,
+    sortOrder,
+    dateRange,
+    refreshKey,
+    applyPagination,
+    setLoading,
+    setRefreshing,
+    refreshAuth,
+  ]);
 
   const openRefundDrawerForOrder = useCallback((order: ReceiptOrder) => {
     const orderId = order.id || order._id || "";
@@ -311,6 +334,8 @@ export default function MyReceiptsPage() {
     [openRefundDrawerForOrder]
   );
 
+  const hasFilters = Boolean(debouncedSearch) || dateRange.preset !== "all";
+
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
       <div>
@@ -324,8 +349,8 @@ export default function MyReceiptsPage() {
 
       {toast && (
         <FormAlert
-          type="success"
-          message={toast}
+          type={toast.type}
+          message={toast.message}
           onDismiss={() => setToast(null)}
         />
       )}
@@ -339,22 +364,30 @@ export default function MyReceiptsPage() {
         skeletonCols={5}
         manualSorting
         sorting={sorting}
-        onSortingChange={(next) => {
-          setLoading(true);
-          setPage(1);
-          setSorting(next);
-        }}
+        onSortingChange={onSortingChange}
         onRowClick={(row) => setDetailOrder(row)}
         toolbar={
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <DateRangeFilter
-              ariaLabel="Filter receipts by date"
-              value={dateRange}
-              onChange={(next) => {
-                setLoading(true);
-                setPage(1);
-                setDateRange(next);
-              }}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder="Search invoice, product, or status..."
+                className="w-full sm:w-80"
+              />
+              <DateRangeFilter
+                ariaLabel="Filter receipts by date"
+                value={dateRange}
+                onChange={onDateRangeChange}
+              />
+            </div>
+
+            <RefreshButton
+              refreshing={refreshing}
+              disabled={loading}
+              ariaLabel="Refresh receipts"
+              title="Refresh receipts"
+              onClick={() => triggerRefresh(() => setOrders([]))}
             />
           </div>
         }
@@ -364,20 +397,18 @@ export default function MyReceiptsPage() {
           totalCount: pagination.totalCount,
           totalPages: pagination.totalPages,
           itemLabel: "receipts",
-          onPageChange: (nextPage) => {
-            setLoading(true);
-            setPage(nextPage);
-          },
+          onPageChange,
+          onLimitChange,
         }}
         emptyIcon={<Package className="w-6 h-6 text-slate-400" />}
         emptyTitle="No Receipts Found"
         emptyDescription={
-          dateRange.preset !== "all"
-            ? "No receipts matched your selected date filter."
+          hasFilters
+            ? "No receipts matched your search or selected date filter."
             : "Make a purchase using checkout to see your official receipts here."
         }
         emptyAction={
-          dateRange.preset === "all" ? (
+          !hasFilters ? (
             <Link
               href="/#products"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-xs"
@@ -392,7 +423,9 @@ export default function MyReceiptsPage() {
       <OrderDetailDrawer
         order={detailOrder}
         onClose={() => setDetailOrder(null)}
-        onRequestRefund={(order) => openRefundDrawerForOrder(order as ReceiptOrder)}
+        onRequestRefund={(order) =>
+          openRefundDrawerForOrder(order as ReceiptOrder)
+        }
       />
 
       {refundTarget && (
@@ -406,9 +439,9 @@ export default function MyReceiptsPage() {
           remainingRefundable={refundTarget.remainingRefundable}
           onSubmitted={async () => {
             const msg = `Refund appeal submitted for ${refundTarget.invoiceNumber}. Admin will review it shortly.`;
-            setToast(msg);
+            setToast({ type: "success", message: msg });
             appToast.success("Refund request submitted", msg);
-            await fetchOrders();
+            triggerRefresh(() => setOrders([]));
           }}
         />
       )}

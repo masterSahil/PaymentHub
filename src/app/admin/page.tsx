@@ -29,11 +29,14 @@ import PaymentActivityChart, {
 import RefundDetailDrawer, {
   type RefundDetailRecord,
 } from "@/components/admin/RefundDetailDrawer";
+import { useAuth } from "@/context/AuthContext";
 import {
   appendDateRangeParams,
   type DateRangeValue,
 } from "@/hooks/useAdminTableState";
 import { downloadRawCsvRows, type CsvCellValue } from "@/lib/csv";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { formatDate, formatDateParts, formatINR } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +59,16 @@ interface AdminStats {
 type PendingRefundRow = RefundDetailRecord;
 
 export default function AdminDashboardPage() {
+  const { user } = useAuth();
+  const canViewRefunds = hasPermission(
+    user?.permissions,
+    PERMISSIONS.REFUNDS_READ
+  );
+  const canResolveRefunds = hasPermission(
+    user?.permissions,
+    PERMISSIONS.REFUNDS_RESOLVE
+  );
+
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [pendingRefunds, setPendingRefunds] = useState<PendingRefundRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -70,27 +83,36 @@ export default function AdminDashboardPage() {
   const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const params = new URLSearchParams();
     appendDateRangeParams(params, dateRange);
     const qs = params.toString();
 
-    fetch(`/api/admin/stats${qs ? `?${qs}` : ""}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((data) => {
-        if (cancelled) return;
+    fetchJsonWithTimeout<{
+      stats?: AdminStats;
+      pendingRefunds?: PendingRefundRow[];
+      error?: string;
+    }>(`/api/admin/stats${qs ? `?${qs}` : ""}`, { signal: controller.signal })
+      .then(({ ok, status, data }) => {
+        if (!ok) {
+          throw new Error(data.error || `HTTP ${status}`);
+        }
+        if (controller.signal.aborted) return;
         if (data.stats) setStats(data.stats);
         if (Array.isArray(data.pendingRefunds)) {
           setPendingRefunds(data.pendingRefunds);
         }
       })
-      .catch((err) => console.error("[Admin Dashboard Fetch Error]", err))
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || isAbortError(err)) return;
+        console.error("[Admin Dashboard Fetch Error]", err);
+      })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [dateRange]);
 
@@ -140,19 +162,32 @@ export default function AdminDashboardPage() {
         pt.day,
       ]),
       [],
-      ["Pending Refund Requests", "Invoice Number", "Customer Name & Email", "Refund Amount (INR)", "Status", "Requested At"],
-      ...refunds.map((ref) => [
-        "Pending Refund",
-        ref.order?.invoiceNumber || ref.orderId,
-        `${ref.order?.user?.name || "Customer"}${ref.order?.user?.email ? ` (${ref.order.user.email})` : ""}`,
-        Number(ref.amount ?? 0).toFixed(2),
-        ref.status,
-        formatDate(ref.createdAt),
-      ]),
+      ...(canViewRefunds
+        ? [
+            [
+              "Pending Refund Requests",
+              "Invoice Number",
+              "Customer Name & Email",
+              "Refund Amount (INR)",
+              "Status",
+              "Requested At",
+            ],
+            ...refunds.map((ref) => [
+              "Pending Refund",
+              ref.order?.invoiceNumber || ref.orderId,
+              `${ref.order?.user?.name || "Customer"}${
+                ref.order?.user?.email ? ` (${ref.order.user.email})` : ""
+              }`,
+              Number(ref.amount ?? 0).toFixed(2),
+              ref.status,
+              formatDate(ref.createdAt),
+            ]),
+          ]
+        : []),
     ];
 
     downloadRawCsvRows("dashboard-overview", rows);
-  }, [dateRange, pendingRefunds, stats]);
+  }, [canViewRefunds, dateRange, pendingRefunds, stats]);
 
   const refundColumns = useMemo<ColumnDef<PendingRefundRow, unknown>[]>(
     () => [
@@ -261,6 +296,7 @@ export default function AdminDashboardPage() {
                   href: "/admin/refunds",
                   icon: <ArrowUpRight className="w-3.5 h-3.5" />,
                   variant: "primary",
+                  hidden: !canResolveRefunds,
                 },
               ]}
             />
@@ -268,7 +304,7 @@ export default function AdminDashboardPage() {
         },
       },
     ],
-    []
+    [canResolveRefunds]
   );
 
   const totalOrders = stats?.totalOrders ?? 0;
@@ -377,67 +413,73 @@ export default function AdminDashboardPage() {
 
       {/* Pending Refund Requests Table & Recharts 7-Day Payment Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-7 flex flex-col [&>*]:flex-1">
-          <AdminDataTable
-            data={pendingRefunds}
-            columns={refundColumns}
-            getRowId={(row) => row.id}
-            loading={loading}
-            skeletonRows={4}
-            skeletonCols={6}
-            onRowClick={(row) => setSelectedRefund(row)}
-            title="Pending Refund Requests"
-            badgeCount={refundsPending}
-            subtitle="Customer refund appeals awaiting review or gateway settlement"
-            headerRight={
-              <DateRangeFilter
-                ariaLabel="Filter pending refunds by date"
-                value={dateRange}
-                onChange={(next) => {
-                  setLoading(true);
-                  setDateRange(next);
-                }}
-              />
-            }
-            minBodyHeightClass="min-h-[260px]"
-            emptyIcon={<Clock className="w-5 h-5" />}
-            emptyTitle="No pending refund requests"
-            emptyDescription={
-              dateRange.preset !== "all"
-                ? "No pending refund requests matched your selected date filter."
-                : "All customer refund appeals have been reviewed and settled."
-            }
-            emptyAction={
-              <Link
-                href="/admin/refunds"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:text-blue-600 text-sm font-semibold text-slate-700 transition-colors shadow-2xs"
-              >
-                <span>Browse Refund History</span>
-                <ArrowUpRight className="w-4 h-4" />
-              </Link>
-            }
-            footer={
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-slate-500">
-                  {refundsPending > 0
-                    ? `Showing ${pendingRefunds.length} of ${refundsPending} pending ${
-                        refundsPending === 1 ? "request" : "requests"
-                      }`
-                    : "Queue clear — all appeals resolved"}
-                </span>
+        {canViewRefunds && (
+          <div className="lg:col-span-7 flex flex-col [&>*]:flex-1">
+            <AdminDataTable
+              data={pendingRefunds}
+              columns={refundColumns}
+              getRowId={(row) => row.id}
+              loading={loading}
+              skeletonRows={4}
+              skeletonCols={6}
+              onRowClick={(row) => setSelectedRefund(row)}
+              title="Pending Refund Requests"
+              badgeCount={refundsPending}
+              subtitle="Customer refund appeals awaiting review or gateway settlement"
+              headerRight={
+                <DateRangeFilter
+                  ariaLabel="Filter pending refunds by date"
+                  value={dateRange}
+                  onChange={(next) => {
+                    setLoading(true);
+                    setDateRange(next);
+                  }}
+                />
+              }
+              minBodyHeightClass="min-h-[260px]"
+              emptyIcon={<Clock className="w-5 h-5" />}
+              emptyTitle="No pending refund requests"
+              emptyDescription={
+                dateRange.preset !== "all"
+                  ? "No pending refund requests matched your selected date filter."
+                  : "All customer refund appeals have been reviewed and settled."
+              }
+              emptyAction={
                 <Link
                   href="/admin/refunds"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-600 text-sm font-semibold text-slate-700 shadow-2xs transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:text-blue-600 text-sm font-semibold text-slate-700 transition-colors shadow-2xs"
                 >
-                  <span>Full Refunds Workspace</span>
+                  <span>Browse Refund History</span>
                   <ArrowUpRight className="w-4 h-4" />
                 </Link>
-              </div>
-            }
-          />
-        </div>
+              }
+              footer={
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-slate-500">
+                    {refundsPending > 0
+                      ? `Showing ${pendingRefunds.length} of ${refundsPending} pending ${
+                          refundsPending === 1 ? "request" : "requests"
+                        }`
+                      : "Queue clear — all appeals resolved"}
+                  </span>
+                  <Link
+                    href="/admin/refunds"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-600 text-sm font-semibold text-slate-700 shadow-2xs transition-colors"
+                  >
+                    <span>Full Refunds Workspace</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </Link>
+                </div>
+              }
+            />
+          </div>
+        )}
 
-        <div className="lg:col-span-5 flex flex-col [&>*]:flex-1">
+        <div
+          className={`${
+            canViewRefunds ? "lg:col-span-5" : "lg:col-span-12"
+          } flex flex-col [&>*]:flex-1`}
+        >
           <PaymentActivityChart
             data={dailyActivity}
             weeklyVolume={weeklyVolume}

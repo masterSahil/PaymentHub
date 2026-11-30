@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import {
   isAdminPortalUser,
   resolveEffectivePermissions,
+  resolveRoleDisplayName,
   type PermissionKey,
 } from "@/lib/permissions";
 
@@ -123,7 +124,11 @@ export const resolveAuthSession = cache(
         name: user.name,
         role: user.role,
         roleId: user.roleId,
-        roleName: user.assignedRole?.name ?? (user.role === "admin" ? "Super Admin" : null),
+        roleName: resolveRoleDisplayName({
+          role: user.role,
+          roleId: user.roleId,
+          assignedRoleName: user.assignedRole?.name,
+        }),
         permissions: effectivePermissions,
         createdAt: user.createdAt,
       },

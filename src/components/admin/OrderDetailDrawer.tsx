@@ -257,18 +257,6 @@ export default function OrderDetailDrawer({
                   </span>
                   <CopyButton value={order.invoiceNumber} label="Invoice number" />
                 </div>
-                {order.receipt?.receiptNumber && (
-                  <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                    <span>Receipt:</span>
-                    <span className="font-mono font-semibold text-slate-700">
-                      {order.receipt.receiptNumber}
-                    </span>
-                    <CopyButton
-                      value={order.receipt.receiptNumber}
-                      label="Receipt number"
-                    />
-                  </div>
-                )}
               </div>
 
               <OrderStatusBadge status={order.status} />

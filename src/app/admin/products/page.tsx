@@ -11,6 +11,7 @@ import AdminDataTable, {
 import ActionMenu from "@/components/ui/ActionMenu";
 import Checkbox from "@/components/ui/Checkbox";
 import DateRangeFilter from "@/components/ui/DateRangeFilter";
+import RefreshButton from "@/components/ui/RefreshButton";
 import SearchInput from "@/components/ui/SearchInput";
 import FilterSelect from "@/components/ui/FilterSelect";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
@@ -29,10 +30,13 @@ import {
   type DateRangeValue,
   useAdminTableState,
 } from "@/hooks/useAdminTableState";
+import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { PRODUCT_CATEGORIES } from "@/lib/constants";
 import { downloadCsvFile } from "@/lib/csv";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { extractProductGalleryImages } from "@/lib/product-images";
 import { formatDate, formatDateParts, formatINR, getErrorMessage } from "@/lib/utils";
 
@@ -55,7 +59,8 @@ async function fetchAdminProductsData(
   sortBy: string,
   sortOrder: "asc" | "desc",
   dateRange: DateRangeValue,
-  all = false
+  all = false,
+  signal?: AbortSignal
 ) {
   const params = new URLSearchParams({
     sortBy,
@@ -71,11 +76,17 @@ async function fetchAdminProductsData(
   if (category && category !== "All") params.set("category", category);
   appendDateRangeParams(params, dateRange);
 
-  const res = await fetch(`/api/products?${params.toString()}`, {
-    cache: "no-store",
-  });
-  const data = await res.json();
-  if (!res.ok) {
+  const { ok, data } = await fetchJsonWithTimeout<{
+    products?: AdminProductRow[];
+    pagination?: {
+      page: number;
+      limit: number;
+      totalCount: number;
+      totalPages: number;
+    };
+    error?: string;
+  }>(`/api/products?${params.toString()}`, { signal });
+  if (!ok) {
     throw new Error(data.error || "Failed to load products.");
   }
   return data;
@@ -111,6 +122,10 @@ function AdminProductsContent() {
     applyPagination,
     loading,
     setLoading,
+    refreshing,
+    setRefreshing,
+    refreshKey,
+    triggerRefresh,
     onSortingChange,
     onPageChange,
     onLimitChange,
@@ -145,6 +160,20 @@ function AdminProductsContent() {
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const { user } = useAuth();
+  const canCreateProducts = hasPermission(
+    user?.permissions,
+    PERMISSIONS.PRODUCTS_CREATE
+  );
+  const canEditProducts = hasPermission(
+    user?.permissions,
+    PERMISSIONS.PRODUCTS_EDIT
+  );
+  const canDeleteProducts = hasPermission(
+    user?.permissions,
+    PERMISSIONS.PRODUCTS_DELETE
+  );
+
   const appToast = useToast();
   const { refreshNotifications } = useAdminNotifications();
 
@@ -182,7 +211,7 @@ function AdminProductsContent() {
   ]);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     fetchAdminProductsData(
       page,
       limit,
@@ -190,29 +219,31 @@ function AdminProductsContent() {
       categoryFilter,
       sortBy,
       sortOrder,
-      dateRange
+      dateRange,
+      false,
+      controller.signal
     )
       .then((data) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (Array.isArray(data.products)) setProducts(data.products);
         if (data.pagination) applyPagination(data.pagination);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setBanner({
-            type: "error",
-            message: getErrorMessage(err, "Failed to load products."),
-          });
-        }
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setBanner({
+          type: "error",
+          message: getErrorMessage(err, "Failed to load products."),
+        });
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setLoading(false);
+          setRefreshing(false);
         }
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
     page,
@@ -222,8 +253,10 @@ function AdminProductsContent() {
     sortBy,
     sortOrder,
     dateRange,
+    refreshKey,
     applyPagination,
     setLoading,
+    setRefreshing,
   ]);
 
   const openCreateDrawer = () => {
@@ -330,35 +363,39 @@ function AdminProductsContent() {
 
   const columns = useMemo<ColumnDef<AdminProductRow, unknown>[]>(
     () => [
-      {
-        id: "select",
-        enableSorting: false,
-        header: () => (
-          <Checkbox
-            ariaLabel="Select all products on page"
-            checked={allPageSelected}
-            indeterminate={somePageSelected}
-            disabled={pageProductIds.length === 0}
-            onChange={toggleSelectAllOnPage}
-          />
-        ),
-        meta: {
-          thClassName: "w-11 !pl-5 !pr-2",
-          tdClassName: "w-11 !pl-5 !pr-2",
-        } satisfies AdminColumnMeta,
-        cell: ({ row }) => {
-          const id = row.original.id || row.original._id || "";
-          const checked = Boolean(id && selectedIds.includes(id));
-          return (
-            <Checkbox
-              ariaLabel={`Select ${row.original.title}`}
-              checked={checked}
-              disabled={!id}
-              onChange={() => id && toggleSelectOne(id)}
-            />
-          );
-        },
-      },
+      ...(canDeleteProducts
+        ? [
+            {
+              id: "select",
+              enableSorting: false,
+              header: () => (
+                <Checkbox
+                  ariaLabel="Select all products on page"
+                  checked={allPageSelected}
+                  indeterminate={somePageSelected}
+                  disabled={pageProductIds.length === 0}
+                  onChange={toggleSelectAllOnPage}
+                />
+              ),
+              meta: {
+                thClassName: "w-11 !pl-5 !pr-2",
+                tdClassName: "w-11 !pl-5 !pr-2",
+              } satisfies AdminColumnMeta,
+              cell: ({ row }: { row: { original: AdminProductRow } }) => {
+                const id = row.original.id || row.original._id || "";
+                const checked = Boolean(id && selectedIds.includes(id));
+                return (
+                  <Checkbox
+                    ariaLabel={`Select ${row.original.title}`}
+                    checked={checked}
+                    disabled={!id}
+                    onChange={() => id && toggleSelectOne(id)}
+                  />
+                );
+              },
+            } satisfies ColumnDef<AdminProductRow, unknown>,
+          ]
+        : []),
       {
         accessorKey: "title",
         id: "title",
@@ -499,6 +536,7 @@ function AdminProductsContent() {
                   label: "Edit Product",
                   onClick: () => openEditDrawer(product),
                   icon: <Edit2 className="w-3.5 h-3.5 text-slate-500" />,
+                  hidden: !canEditProducts,
                 },
                 {
                   label: "Delete Product",
@@ -512,6 +550,7 @@ function AdminProductsContent() {
                   },
                   icon: <Trash2 className="w-3.5 h-3.5" />,
                   variant: "danger",
+                  hidden: !canDeleteProducts,
                 },
               ]}
             />
@@ -527,6 +566,8 @@ function AdminProductsContent() {
       toggleSelectAllOnPage,
       toggleSelectOne,
       openEditDrawer,
+      canEditProducts,
+      canDeleteProducts,
     ]
   );
 
@@ -584,14 +625,16 @@ function AdminProductsContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={openCreateDrawer}
-            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs transition-colors shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add New Product</span>
-          </button>
+          {canCreateProducts && (
+            <button
+              type="button"
+              onClick={openCreateDrawer}
+              className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-1.5 shadow-xs transition-colors shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add New Product</span>
+            </button>
+          )}
 
           <ExportCsvButton
             onExport={handleExportCsv}
@@ -616,7 +659,7 @@ function AdminProductsContent() {
         getRowId={(row) => row.id || row._id || row.title}
         loading={loading}
         skeletonRows={6}
-        skeletonCols={7}
+        skeletonCols={canDeleteProducts ? 7 : 6}
         manualSorting
         sorting={sorting}
         onSortingChange={onSortingChange}
@@ -654,7 +697,7 @@ function AdminProductsContent() {
               />
             </div>
 
-            {selectedIds.length > 0 && (
+            {canDeleteProducts && selectedIds.length > 0 && (
               <div className="flex items-center gap-2.5">
                 <span className="text-sm font-medium text-slate-600">
                   {selectedIds.length} selected
@@ -686,6 +729,15 @@ function AdminProductsContent() {
                 </button>
               </div>
             )}
+
+            <RefreshButton
+              refreshing={refreshing}
+              disabled={loading}
+              ariaLabel="Refresh products"
+              title="Refresh products"
+              onClick={() => triggerRefresh(() => setProducts([]))}
+              className="ml-auto"
+            />
           </div>
         }
         pagination={{
@@ -719,14 +771,22 @@ function AdminProductsContent() {
         product={detailProduct}
         onClose={() => setDetailProduct(null)}
         onPreview={(prod) => setPreviewProduct(prod as AdminProductRow)}
-        onEdit={(prod) => openEditDrawer(prod as AdminProductRow)}
+        onEdit={
+          canEditProducts
+            ? (prod) => openEditDrawer(prod as AdminProductRow)
+            : undefined
+        }
       />
 
       {/* Storefront Product Card Preview Drawer */}
       <ProductPreviewDrawer
         product={previewProduct}
         onClose={() => setPreviewProduct(null)}
-        onEdit={(prod) => openEditDrawer(prod as AdminProductRow)}
+        onEdit={
+          canEditProducts
+            ? (prod) => openEditDrawer(prod as AdminProductRow)
+            : undefined
+        }
       />
 
       {/* Delete Confirmation Modal */}

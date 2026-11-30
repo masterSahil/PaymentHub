@@ -22,6 +22,7 @@ import AdminDataTable, {
 import ActionMenu from "@/components/ui/ActionMenu";
 import CopyButton from "@/components/ui/CopyButton";
 import DateRangeFilter from "@/components/ui/DateRangeFilter";
+import RefreshButton from "@/components/ui/RefreshButton";
 import SearchInput from "@/components/ui/SearchInput";
 import FilterSelect from "@/components/ui/FilterSelect";
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
@@ -32,9 +33,12 @@ import {
   appendDateRangeParams,
   useAdminTableState,
 } from "@/hooks/useAdminTableState";
+import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { downloadCsvFile } from "@/lib/csv";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import {
   formatDate,
   formatDateParts,
@@ -121,6 +125,10 @@ function AdminCustomersContent() {
     applyPagination,
     loading,
     setLoading,
+    refreshing,
+    setRefreshing,
+    refreshKey,
+    triggerRefresh,
     onSortingChange,
     onPageChange,
     onLimitChange,
@@ -139,6 +147,8 @@ function AdminCustomersContent() {
   const [statsLoaded, setStatsLoaded] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const { user } = useAuth();
+  const canManageUsers = hasPermission(user?.permissions, PERMISSIONS.USERS_WRITE);
   const appToast = useToast();
   const { refreshNotifications } = useAdminNotifications();
 
@@ -151,7 +161,7 @@ function AdminCustomersContent() {
   const [detailError, setDetailError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const params = new URLSearchParams({
       page: String(page),
       limit: String(limit),
@@ -166,18 +176,23 @@ function AdminCustomersContent() {
     }
     appendDateRangeParams(params, dateRange);
 
-    fetch(`/api/admin/users?${params.toString()}`, {
-      cache: "no-store",
-    })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) {
+    fetchJsonWithTimeout<{
+      users?: AdminCustomerRow[];
+      pagination?: {
+        page: number;
+        limit: number;
+        totalCount: number;
+        totalPages: number;
+      };
+      stats?: typeof stats;
+      error?: string;
+    }>(`/api/admin/users?${params.toString()}`, { signal: controller.signal })
+      .then(({ ok, data }) => {
+        if (!ok) {
           throw new Error(data.error || "Failed to load customers.");
         }
-        return data;
-      })
-      .then((data) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
+        setPageError(null);
         if (Array.isArray(data.users)) setCustomers(data.users);
         if (data.pagination) applyPagination(data.pagination);
         if (data.stats) {
@@ -186,18 +201,18 @@ function AdminCustomersContent() {
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setPageError(getErrorMessage(err, "Failed to load customers."));
-        }
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setPageError(getErrorMessage(err, "Failed to load customers."));
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setLoading(false);
+          setRefreshing(false);
         }
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
     page,
@@ -207,8 +222,10 @@ function AdminCustomersContent() {
     statusFilter,
     sortBy,
     sortOrder,
+    refreshKey,
     applyPagination,
     setLoading,
+    setRefreshing,
   ]);
 
   const openDetailsDrawer = useCallback(async (customer: AdminCustomerRow) => {
@@ -391,6 +408,7 @@ function AdminCustomersContent() {
                     <UserCheck className="w-3.5 h-3.5" />
                   ),
                   variant: customer.isActive ? "danger" : "primary",
+                  hidden: !canManageUsers,
                 },
               ]}
             />
@@ -398,7 +416,7 @@ function AdminCustomersContent() {
         },
       },
     ],
-    [handleToggleStatus, openDetailsDrawer, togglingId]
+    [canManageUsers, handleToggleStatus, openDetailsDrawer, togglingId]
   );
 
   const handleExportCsv = useCallback(async () => {
@@ -515,29 +533,39 @@ function AdminCustomersContent() {
         onSortingChange={onSortingChange}
         onRowClick={(row) => void openDetailsDrawer(row)}
         toolbar={
-          <div className="flex flex-wrap items-center gap-2.5">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder="Search customers by name or email..."
-              className="w-full sm:w-80"
-            />
-            <FilterSelect
-              ariaLabel="Filter by customer status"
-              value={statusFilter}
-              onChange={(next) => {
-                if (next !== statusFilter) {
-                  setLoading(true);
-                  setPage(1);
-                  setStatusFilter(next);
-                }
-              }}
-              options={STATUS_FILTER_OPTIONS}
-            />
-            <DateRangeFilter
-              ariaLabel="Filter customers by join date"
-              value={dateRange}
-              onChange={onDateRangeChange}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder="Search customers by name or email..."
+                className="w-full sm:w-80"
+              />
+              <FilterSelect
+                ariaLabel="Filter by customer status"
+                value={statusFilter}
+                onChange={(next) => {
+                  if (next !== statusFilter) {
+                    setLoading(true);
+                    setPage(1);
+                    setStatusFilter(next);
+                  }
+                }}
+                options={STATUS_FILTER_OPTIONS}
+              />
+              <DateRangeFilter
+                ariaLabel="Filter customers by join date"
+                value={dateRange}
+                onChange={onDateRangeChange}
+              />
+            </div>
+
+            <RefreshButton
+              refreshing={refreshing}
+              disabled={loading}
+              ariaLabel="Refresh customers"
+              title="Refresh customers"
+              onClick={() => triggerRefresh(() => setCustomers([]))}
             />
           </div>
         }
@@ -573,29 +601,31 @@ function AdminCustomersContent() {
               >
                 Close
               </button>
-              <button
-                type="button"
-                disabled={togglingId === selectedCustomer.id}
-                onClick={() => void handleToggleStatus(selectedCustomer)}
-                className={`px-4 py-2 rounded-xl text-sm font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors ${
-                  selectedCustomer.isActive
-                    ? "bg-rose-600 hover:bg-rose-700"
-                    : "bg-blue-600 hover:bg-blue-700"
-                }`}
-              >
-                {togglingId === selectedCustomer.id ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : selectedCustomer.isActive ? (
-                  <UserX className="w-4 h-4" />
-                ) : (
-                  <UserCheck className="w-4 h-4" />
-                )}
-                <span>
-                  {selectedCustomer.isActive
-                    ? "Deactivate Customer"
-                    : "Activate Customer"}
-                </span>
-              </button>
+              {canManageUsers && (
+                <button
+                  type="button"
+                  disabled={togglingId === selectedCustomer.id}
+                  onClick={() => void handleToggleStatus(selectedCustomer)}
+                  className={`px-4 py-2 rounded-xl text-sm font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors ${
+                    selectedCustomer.isActive
+                      ? "bg-rose-600 hover:bg-rose-700"
+                      : "bg-blue-600 hover:bg-blue-700"
+                  }`}
+                >
+                  {togglingId === selectedCustomer.id ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : selectedCustomer.isActive ? (
+                    <UserX className="w-4 h-4" />
+                  ) : (
+                    <UserCheck className="w-4 h-4" />
+                  )}
+                  <span>
+                    {selectedCustomer.isActive
+                      ? "Deactivate Customer"
+                      : "Activate Customer"}
+                  </span>
+                </button>
+              )}
             </div>
           ) : undefined
         }

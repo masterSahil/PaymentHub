@@ -21,6 +21,7 @@ import ActionMenu from "@/components/ui/ActionMenu";
 import CopyButton from "@/components/ui/CopyButton";
 import DateRangeFilter from "@/components/ui/DateRangeFilter";
 import ExportCsvButton from "@/components/ui/ExportCsvButton";
+import RefreshButton from "@/components/ui/RefreshButton";
 import { FormAlert } from "@/components/ui/FormField";
 import AuditLogDetailDrawer from "@/components/admin/AuditLogDetailDrawer";
 import {
@@ -36,6 +37,7 @@ import {
   type AuditLogRow,
 } from "@/lib/audit-presenter";
 import { downloadCsvFile } from "@/lib/csv";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
 import { formatDate, formatDateParts, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -81,6 +83,10 @@ function AuditLogsContent() {
     applyPagination,
     loading,
     setLoading,
+    refreshing,
+    setRefreshing,
+    refreshKey,
+    triggerRefresh,
     onSortingChange,
     onPageChange,
     onLimitChange,
@@ -128,18 +134,23 @@ function AuditLogsContent() {
   );
 
   useEffect(() => {
-    let cancelled = false;
+    void refreshKey;
+    const controller = new AbortController();
     const params = buildQueryParams();
-    fetch(`/api/admin/audit-logs?${params.toString()}`, { cache: "no-store" })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok || !data.success) {
+    fetchJsonWithTimeout<{
+      success?: boolean;
+      error?: string;
+      logs?: AuditLogRow[];
+      pagination?: Parameters<typeof applyPagination>[0];
+      summary?: typeof summary;
+    }>(`/api/admin/audit-logs?${params.toString()}`, {
+      signal: controller.signal,
+    })
+      .then(({ ok, data }) => {
+        if (!ok || !data.success) {
           throw new Error(data.error || "Failed to load audit logs.");
         }
-        return data;
-      })
-      .then((data) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setPageError(null);
         setLogs(Array.isArray(data.logs) ? data.logs : []);
         if (data.pagination) applyPagination(data.pagination);
@@ -149,18 +160,28 @@ function AuditLogsContent() {
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
+        if (controller.signal.aborted && isAbortError(err)) return;
+        if (!controller.signal.aborted) {
           setPageError(getErrorMessage(err, "Failed to load audit logs."));
         }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [buildQueryParams, applyPagination, setLoading]);
+  }, [
+    refreshKey,
+    buildQueryParams,
+    applyPagination,
+    setLoading,
+    setRefreshing,
+  ]);
 
   const handleExportCsv = async () => {
     const params = buildQueryParams({ all: "true" });
@@ -414,6 +435,15 @@ function AuditLogsContent() {
                 ariaLabel="Filter audit logs by date"
                 value={dateRange}
                 onChange={onDateRangeChange}
+              />
+            </div>
+            <div className="lg:ml-auto flex items-center justify-end">
+              <RefreshButton
+                refreshing={refreshing}
+                disabled={loading}
+                onClick={() => triggerRefresh(() => setLogs([]))}
+                ariaLabel="Refresh audit logs"
+                title="Refresh audit logs"
               />
             </div>
           </div>

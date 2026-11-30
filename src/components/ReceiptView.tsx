@@ -540,19 +540,6 @@ export default function ReceiptView({
                     <CopyButton value={order.invoiceNumber} label="Invoice number" />
                   </dd>
 
-                  {order.receipt?.receiptNumber && (
-                    <>
-                      <dt className="text-slate-500 font-medium">Receipt No.</dt>
-                      <dd className="font-semibold text-slate-800 font-mono text-xs break-all inline-flex items-center gap-1">
-                        <span>: {order.receipt.receiptNumber}</span>
-                        <CopyButton
-                          value={order.receipt.receiptNumber}
-                          label="Receipt number"
-                        />
-                      </dd>
-                    </>
-                  )}
-
                   <dt className="text-slate-500 font-medium">Issue Date</dt>
                   <dd className="font-medium text-slate-800">
                     : {formatReceiptDate(issuedAt)}

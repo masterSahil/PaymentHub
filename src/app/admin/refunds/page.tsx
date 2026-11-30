@@ -23,6 +23,7 @@ import FilterSelect from "@/components/ui/FilterSelect";
 import ActionMenu from "@/components/ui/ActionMenu";
 import CopyButton from "@/components/ui/CopyButton";
 import DateRangeFilter from "@/components/ui/DateRangeFilter";
+import RefreshButton from "@/components/ui/RefreshButton";
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
 import { RefundStatusBadge } from "@/components/ui/StatusBadge";
@@ -38,9 +39,12 @@ import {
   type DateRangeValue,
   useAdminTableState,
 } from "@/hooks/useAdminTableState";
+import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { downloadCsvFile } from "@/lib/csv";
+import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import {
   computeClientRefundSummary,
   getRefundStatusMeta,
@@ -113,7 +117,8 @@ async function fetchAdminRefundsData(
   sortBy: string,
   sortOrder: "asc" | "desc",
   dateRange: DateRangeValue,
-  all = false
+  all = false,
+  signal?: AbortSignal
 ) {
   const params = new URLSearchParams({
     status: statusFilter,
@@ -130,11 +135,18 @@ async function fetchAdminRefundsData(
     params.set("search", search);
   }
   appendDateRangeParams(params, dateRange);
-  const res = await fetch(`/api/admin/refunds?${params.toString()}`, {
-    cache: "no-store",
-  });
-  const data = await res.json();
-  if (!res.ok) {
+  const { ok, data } = await fetchJsonWithTimeout<{
+    refunds?: AdminRefundItem[];
+    pagination?: {
+      page: number;
+      limit: number;
+      totalCount: number;
+      totalPages: number;
+    };
+    summary?: RefundSummaryStats;
+    error?: string;
+  }>(`/api/admin/refunds?${params.toString()}`, { signal });
+  if (!ok) {
     throw new Error(data.error || "Failed to load refunds.");
   }
   return data;
@@ -170,6 +182,10 @@ function AdminRefundsContent() {
     applyPagination,
     loading,
     setLoading,
+    refreshing,
+    setRefreshing,
+    refreshKey,
+    triggerRefresh,
     onSortingChange,
     onPageChange,
     onLimitChange,
@@ -204,6 +220,15 @@ function AdminRefundsContent() {
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const { user } = useAuth();
+  const canResolveRefunds = hasPermission(
+    user?.permissions,
+    PERMISSIONS.REFUNDS_RESOLVE
+  );
+  const canDirectRefundOrders =
+    hasPermission(user?.permissions, PERMISSIONS.ORDERS_READ) &&
+    hasPermission(user?.permissions, PERMISSIONS.ORDERS_REFUND);
+
   const appToast = useToast();
   const { refreshNotifications } = useAdminNotifications();
 
@@ -245,7 +270,7 @@ function AdminRefundsContent() {
   ]);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     fetchAdminRefundsData(
       statusFilter,
       page,
@@ -253,10 +278,12 @@ function AdminRefundsContent() {
       debouncedSearch,
       sortBy,
       sortOrder,
-      dateRange
+      dateRange,
+      false,
+      controller.signal
     )
       .then((data) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         if (Array.isArray(data.refunds)) setRefunds(data.refunds);
         if (data.pagination) applyPagination(data.pagination);
         if (data.summary) {
@@ -265,20 +292,20 @@ function AdminRefundsContent() {
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setToast({
-            type: "error",
-            message: getErrorMessage(err, "Failed to load refunds."),
-          });
-        }
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setToast({
+          type: "error",
+          message: getErrorMessage(err, "Failed to load refunds."),
+        });
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setLoading(false);
+          setRefreshing(false);
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
     statusFilter,
@@ -288,8 +315,10 @@ function AdminRefundsContent() {
     dateRange,
     sortBy,
     sortOrder,
+    refreshKey,
     applyPagination,
     setLoading,
+    setRefreshing,
   ]);
 
   const openReviewDrawer = useCallback((item: AdminRefundItem) => {
@@ -535,7 +564,7 @@ function AdminRefundsContent() {
                   onClick: () => openReviewDrawer(item),
                   icon: <CheckCircle2 className="w-3.5 h-3.5" />,
                   variant: "primary",
-                  hidden: !isRequested,
+                  hidden: !isRequested || !canResolveRefunds,
                 },
                 {
                   label: "View Receipt",
@@ -548,7 +577,7 @@ function AdminRefundsContent() {
         },
       },
     ],
-    [openReviewDrawer]
+    [canResolveRefunds, openReviewDrawer]
   );
 
   const handleExportCsv = useCallback(async () => {
@@ -623,13 +652,15 @@ function AdminRefundsContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-          <Link
-            href="/admin/orders"
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 shadow-2xs"
-          >
-            <span>Issue Direct Refund via Orders</span>
-            <ExternalLink className="w-4 h-4" />
-          </Link>
+          {canDirectRefundOrders && (
+            <Link
+              href="/admin/orders"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 shadow-2xs"
+            >
+              <span>Issue Direct Refund via Orders</span>
+              <ExternalLink className="w-4 h-4" />
+            </Link>
+          )}
 
           <ExportCsvButton
             onExport={handleExportCsv}
@@ -699,33 +730,43 @@ function AdminRefundsContent() {
         onSortingChange={onSortingChange}
         onRowClick={(row) => setDetailRefund(row)}
         toolbar={
-          <div className="flex flex-wrap items-center gap-2.5">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder="Search invoice, customer, RRN..."
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder="Search invoice, customer, RRN..."
+              />
 
-            <FilterSelect
-              ariaLabel="Filter by refund status"
-              value={statusFilter}
-              onChange={(next) => {
-                if (next !== statusFilter) {
-                  setLoading(true);
-                  setPage(1);
-                  setStatusFilter(next);
-                }
-              }}
-              options={FILTER_TABS.map((tab) => ({
-                value: tab.key,
-                label: tab.key === "all" ? "All Statuses" : tab.label,
-              }))}
-            />
+              <FilterSelect
+                ariaLabel="Filter by refund status"
+                value={statusFilter}
+                onChange={(next) => {
+                  if (next !== statusFilter) {
+                    setLoading(true);
+                    setPage(1);
+                    setStatusFilter(next);
+                  }
+                }}
+                options={FILTER_TABS.map((tab) => ({
+                  value: tab.key,
+                  label: tab.key === "all" ? "All Statuses" : tab.label,
+                }))}
+              />
 
-            <DateRangeFilter
-              ariaLabel="Filter refunds by date"
-              value={dateRange}
-              onChange={onDateRangeChange}
+              <DateRangeFilter
+                ariaLabel="Filter refunds by date"
+                value={dateRange}
+                onChange={onDateRangeChange}
+              />
+            </div>
+
+            <RefreshButton
+              refreshing={refreshing}
+              disabled={loading}
+              ariaLabel="Refresh refunds"
+              title="Refresh refunds"
+              onClick={() => triggerRefresh(() => setRefunds([]))}
             />
           </div>
         }
@@ -747,7 +788,11 @@ function AdminRefundsContent() {
       <RefundDetailDrawer
         refund={detailRefund}
         onClose={() => setDetailRefund(null)}
-        onReview={(item) => openReviewDrawer(item as AdminRefundItem)}
+        onReview={
+          canResolveRefunds
+            ? (item) => openReviewDrawer(item as AdminRefundItem)
+            : undefined
+        }
       />
 
       {/* Right Slide-Over Drawer for Reviewing Customer Appeal */}

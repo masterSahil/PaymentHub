@@ -280,7 +280,7 @@ export default function DateRangeFilter({
     setOpen(false);
   };
 
-  const handleClear = (e?: React.MouseEvent) => {
+  const handleClear = (e?: React.MouseEvent | React.KeyboardEvent) => {
     e?.stopPropagation();
     setDraftStart("");
     setDraftEnd("");
@@ -343,7 +343,7 @@ export default function DateRangeFilter({
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                handleClear();
+                handleClear(e);
               }
             }}
             className="p-0.5 rounded-md hover:bg-blue-100 text-blue-600 transition-colors"
