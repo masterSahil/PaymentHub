@@ -16,7 +16,49 @@ import {
   validateTeamRoleAssignment,
   type TeamRoleMode,
 } from "@/lib/rbac-server";
-import { getErrorMessage, isValidEmail } from "@/lib/utils";
+import { buildSoftDeletedKey, getErrorMessage, isValidEmail } from "@/lib/utils";
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await requirePermission(PERMISSIONS.TEAM_READ);
+    if (auth.errorResponse) return auth.errorResponse;
+
+    const { id } = await context.params;
+    const memberId = id.trim();
+    if (!memberId) {
+      return NextResponse.json(
+        { error: "Team member ID is required." },
+        { status: 400 }
+      );
+    }
+
+    const existing = await prisma.user.findFirst({
+      where: { id: memberId, deletedAt: null },
+      select: TEAM_MEMBER_SELECT,
+    });
+
+    if (!existing || (existing.role !== "admin" && existing.role !== "staff")) {
+      return NextResponse.json(
+        { error: "Team member not found." },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      member: formatTeamMemberRecord(existing),
+    });
+  } catch (error: unknown) {
+    console.error("[Admin Team GET One Error]", error);
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to load team member.") },
+      { status: 500 }
+    );
+  }
+}
 
 export async function PATCH(
   req: NextRequest,
@@ -35,8 +77,8 @@ export async function PATCH(
       );
     }
 
-    const existing = await prisma.user.findUnique({
-      where: { id: memberId },
+    const existing = await prisma.user.findFirst({
+      where: { id: memberId, deletedAt: null },
       select: TEAM_MEMBER_SELECT,
     });
 
@@ -121,8 +163,8 @@ export async function PATCH(
     }
 
     if (email !== existing.email) {
-      const duplicateEmail = await prisma.user.findUnique({
-        where: { email },
+      const duplicateEmail = await prisma.user.findFirst({
+        where: { email, deletedAt: null },
         select: { id: true },
       });
       if (duplicateEmail) {
@@ -226,7 +268,7 @@ export async function PATCH(
         type: "info",
         title: "Team Member Updated",
         message: `${formatted.name} (${formatted.roleName}) was updated by ${auth.session.name}.`,
-        href: "/admin/team",
+        href: `/admin/team?tab=members&openMember=${encodeURIComponent(formatted.id)}`,
         requiredPermission: PERMISSIONS.TEAM_READ,
       },
     });
@@ -262,8 +304,8 @@ export async function DELETE(
       );
     }
 
-    const existing = await prisma.user.findUnique({
-      where: { id: memberId },
+    const existing = await prisma.user.findFirst({
+      where: { id: memberId, deletedAt: null },
       select: {
         id: true,
         name: true,
@@ -294,7 +336,15 @@ export async function DELETE(
       );
     }
 
-    await prisma.user.delete({ where: { id: existing.id } });
+    await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        deletedAt: new Date(),
+        isActive: false,
+        roleId: null,
+        email: buildSoftDeletedKey(existing.email, existing.id),
+      },
+    });
 
     await recordActivity({
       req,

@@ -33,6 +33,74 @@ export async function GET(req: NextRequest) {
     if (auth.errorResponse) return auth.errorResponse;
 
     const sp = req.nextUrl.searchParams;
+    const lookupLogId = (sp.get("logId") || "").trim();
+    const lookupEntity = (sp.get("openEntity") || "").trim();
+    const lookupCategory = (sp.get("openCategory") || "").trim().toLowerCase();
+    const lookupAtRaw = (sp.get("openAt") || "").trim();
+
+    if (lookupLogId || lookupEntity) {
+      let log = null;
+      if (lookupLogId) {
+        log = await prisma.auditLog.findUnique({ where: { id: lookupLogId } });
+      } else if (lookupEntity) {
+        const lookupAtDate = lookupAtRaw ? new Date(lookupAtRaw) : null;
+        const hasValidAt =
+          lookupAtDate && !Number.isNaN(lookupAtDate.getTime());
+        const candidates = await prisma.auditLog.findMany({
+          where: {
+            entityId: lookupEntity,
+            ...(lookupCategory && lookupCategory !== "all"
+              ? { category: lookupCategory }
+              : {}),
+            ...(hasValidAt
+              ? {
+                  createdAt: {
+                    gte: new Date(lookupAtDate.getTime() - 15_000),
+                    lte: new Date(lookupAtDate.getTime() + 15_000),
+                  },
+                }
+              : {}),
+          },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+        });
+
+        if (candidates.length > 0 && hasValidAt) {
+          const targetMs = lookupAtDate.getTime();
+          log = candidates.reduce((best, curr) =>
+            Math.abs(new Date(curr.createdAt).getTime() - targetMs) <
+            Math.abs(new Date(best.createdAt).getTime() - targetMs)
+              ? curr
+              : best
+          );
+        } else {
+          log =
+            candidates[0] ??
+            (await prisma.auditLog.findFirst({
+              where: {
+                entityId: lookupEntity,
+                ...(lookupCategory && lookupCategory !== "all"
+                  ? { category: lookupCategory }
+                  : {}),
+              },
+              orderBy: { createdAt: "desc" },
+            }));
+        }
+      }
+
+      if (!log) {
+        return NextResponse.json(
+          { error: "Audit log entry not found." },
+          { status: 404 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        log,
+      });
+    }
+
     const fetchAll = sp.get("all") === "true";
     const { page, limit } = parsePaginationParams(sp);
     const search = (sp.get("search") || "").trim();

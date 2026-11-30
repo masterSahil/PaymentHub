@@ -9,7 +9,46 @@ import {
   ROLE_WITH_COUNT_INCLUDE,
   validateRoleInput,
 } from "@/lib/rbac-server";
-import { getErrorMessage } from "@/lib/utils";
+import { buildSoftDeletedKey, getErrorMessage } from "@/lib/utils";
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await requirePermission(PERMISSIONS.TEAM_READ);
+    if (auth.errorResponse) return auth.errorResponse;
+
+    const { id } = await context.params;
+    const roleId = id.trim();
+    if (!roleId) {
+      return NextResponse.json(
+        { error: "Role ID is required." },
+        { status: 400 }
+      );
+    }
+
+    const existing = await prisma.role.findFirst({
+      where: { id: roleId, deletedAt: null },
+      include: ROLE_WITH_COUNT_INCLUDE,
+    });
+
+    if (!existing) {
+      return NextResponse.json({ error: "Role not found." }, { status: 404 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      role: formatRoleRecord(existing),
+    });
+  } catch (error: unknown) {
+    console.error("[Admin Role GET One Error]", error);
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to load role.") },
+      { status: 500 }
+    );
+  }
+}
 
 export async function PATCH(
   req: NextRequest,
@@ -25,7 +64,9 @@ export async function PATCH(
       return NextResponse.json({ error: "Role ID is required." }, { status: 400 });
     }
 
-    const existing = await prisma.role.findUnique({ where: { id: roleId } });
+    const existing = await prisma.role.findFirst({
+      where: { id: roleId, deletedAt: null },
+    });
     if (!existing) {
       return NextResponse.json({ error: "Role not found." }, { status: 404 });
     }
@@ -93,7 +134,7 @@ export async function PATCH(
         type: "info",
         title: "Role Updated",
         message: `${auth.session.name} updated permissions for "${updated.name}".`,
-        href: "/admin/team",
+        href: `/admin/team?tab=roles&openRole=${encodeURIComponent(updated.id)}`,
         requiredPermission: PERMISSIONS.TEAM_READ,
       },
     });
@@ -127,8 +168,8 @@ export async function DELETE(
     }
 
     const deleteOutcome = await prisma.$transaction(async (tx) => {
-      const existing = await tx.role.findUnique({
-        where: { id: roleId },
+      const existing = await tx.role.findFirst({
+        where: { id: roleId, deletedAt: null },
         include: ROLE_WITH_COUNT_INCLUDE,
       });
 
@@ -154,7 +195,14 @@ export async function DELETE(
         };
       }
 
-      await tx.role.delete({ where: { id: existing.id } });
+      await tx.role.update({
+        where: { id: existing.id },
+        data: {
+          deletedAt: new Date(),
+          name: buildSoftDeletedKey(existing.name, existing.id),
+          slug: buildSoftDeletedKey(existing.slug, existing.id),
+        },
+      });
       return { ok: true as const, existing };
     });
 

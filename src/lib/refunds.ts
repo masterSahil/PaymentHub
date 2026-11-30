@@ -10,6 +10,28 @@ import {
 
 const MAX_RAZORPAY_RECEIPT_LENGTH = 40;
 
+export const ADMIN_REFUND_WITH_ORDER_INCLUDE = {
+  order: {
+    select: {
+      id: true,
+      invoiceNumber: true,
+      amount: true,
+      refundedAmount: true,
+      status: true,
+      razorpayPaymentId: true,
+      paymentDetails: true,
+      user: true,
+      product: true,
+      refunds: {
+        select: {
+          amount: true,
+          status: true,
+        },
+      },
+    },
+  },
+} as const;
+
 export class RefundExecutionError extends Error {
   statusCode: number;
   code?: string;

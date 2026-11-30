@@ -145,9 +145,18 @@ export async function POST(req: NextRequest) {
         type: "success",
         title: !order.userId ? "Guest Order Paid" : "Order Paid",
         message: `${payerLabel} completed payment for ${order.invoiceNumber} (₹${Number(order.amount).toFixed(2)}).`,
-        href: "/admin/orders",
+        href: `/admin/orders?open=${encodeURIComponent(order.id)}`,
         requiredPermission: PERMISSIONS.ORDERS_READ,
       },
+      customerNotification: order.userId
+        ? {
+            targetUserId: order.userId,
+            type: "success",
+            title: "Payment Confirmed",
+            message: `Payment of ₹${Number(order.amount).toFixed(2)} for ${order.invoiceNumber} succeeded. Your receipt is ready.`,
+            href: `/my-orders?open=${encodeURIComponent(order.id)}`,
+          }
+        : false,
     });
 
     return NextResponse.json({

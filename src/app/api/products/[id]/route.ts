@@ -9,7 +9,7 @@ import {
   formatProductRecord,
   normalizeProductImages,
 } from "@/lib/product-images";
-import { getErrorMessage } from "@/lib/utils";
+import { getErrorMessage, buildSoftDeletedKey } from "@/lib/utils";
 
 export async function GET(
   req: NextRequest,
@@ -17,8 +17,8 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const product = await prisma.product.findUnique({
-      where: { id },
+    const product = await prisma.product.findFirst({
+      where: { id, deletedAt: null },
     });
 
     if (!product) {
@@ -45,7 +45,7 @@ export async function PUT(
     const { id } = await params;
     const body = await req.json();
 
-    const existing = await prisma.product.findUnique({ where: { id } });
+    const existing = await prisma.product.findFirst({ where: { id, deletedAt: null } });
     if (!existing) {
       return NextResponse.json({ error: "Product not found." }, { status: 404 });
     }
@@ -115,7 +115,7 @@ export async function PUT(
         type: "info",
         title: "Product Updated",
         message: `"${updated.title}" was updated by ${auth.session.name}.`,
-        href: "/admin/products",
+        href: `/admin/products?open=${encodeURIComponent(updated.id)}`,
         requiredPermission: PERMISSIONS.PRODUCTS_READ,
       },
     });
@@ -142,13 +142,17 @@ export async function DELETE(
     if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await params;
-    const existing = await prisma.product.findUnique({ where: { id } });
+    const existing = await prisma.product.findFirst({ where: { id, deletedAt: null } });
     if (!existing) {
       return NextResponse.json({ error: "Product not found." }, { status: 404 });
     }
 
-    await prisma.product.delete({
-      where: { id },
+    await prisma.product.update({
+      where: { id: existing.id },
+      data: {
+        deletedAt: new Date(),
+        slug: buildSoftDeletedKey(existing.slug, existing.id),
+      },
     });
 
     await recordActivity({

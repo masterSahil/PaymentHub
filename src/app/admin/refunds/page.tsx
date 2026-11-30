@@ -39,6 +39,7 @@ import {
   type DateRangeValue,
   useAdminTableState,
 } from "@/hooks/useAdminTableState";
+import { useNotificationDeepLink } from "@/hooks/useNotificationDeepLink";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
@@ -232,6 +233,36 @@ function AdminRefundsContent() {
 
   const appToast = useToast();
   const { refreshNotifications } = useAdminNotifications();
+
+  const openRefundId = (searchParams.get("open") || "").trim();
+  const openRzpRefundId = (searchParams.get("razorpayRefundId") || "").trim();
+  const openOrderId = (searchParams.get("orderId") || "").trim();
+  const refundLookupQuery = openRefundId
+    ? `id=${encodeURIComponent(openRefundId)}`
+    : openRzpRefundId
+    ? `razorpayRefundId=${encodeURIComponent(openRzpRefundId)}`
+    : openOrderId
+    ? `orderId=${encodeURIComponent(openOrderId)}`
+    : "";
+
+  useNotificationDeepLink(refundLookupQuery, async (isCurrent) => {
+    try {
+      const { ok, data } = await fetchJsonWithTimeout<{
+        success?: boolean;
+        refund?: AdminRefundItem;
+        error?: string;
+      }>(`/api/admin/refunds?${refundLookupQuery}`);
+      if (!isCurrent()) return;
+      if (ok && data.success && data.refund) {
+        setDetailRefund(data.refund);
+      } else {
+        appToast.warning("Refund unavailable", data.error || "Could not locate that refund record.");
+      }
+    } catch (err: unknown) {
+      if (!isCurrent()) return;
+      appToast.error("Failed to open refund", getErrorMessage(err, "Failed to load refund details."));
+    }
+  });
 
   const fetchRefunds = useCallback(async () => {
     try {

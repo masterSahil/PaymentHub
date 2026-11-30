@@ -59,6 +59,14 @@ export interface ActivityNotificationConfig {
   targetUserId?: string | null;
 }
 
+export interface CustomerNotificationConfig {
+  targetUserId: string;
+  type?: NotificationType;
+  title: string;
+  message: string;
+  href?: string | null;
+}
+
 export interface RecordActivityInput {
   req?: NextRequest | Request;
   actor?: AuditActor | null;
@@ -71,6 +79,7 @@ export interface RecordActivityInput {
   summary: string;
   metadata?: Record<string, unknown> | null;
   notification?: ActivityNotificationConfig | false;
+  customerNotification?: CustomerNotificationConfig | false | null;
   tx?: Prisma.TransactionClient;
 }
 
@@ -106,6 +115,27 @@ export async function recordActivity(input: RecordActivityInput): Promise<void> 
         title: input.notification.title,
         message: input.notification.message,
         href: input.notification.href ?? null,
+        actorId: input.actor?.id ?? null,
+        actorName: input.actor?.name ?? input.actor?.email ?? null,
+        entityType: input.entityType,
+        entityId: input.entityId ?? null,
+        metadata: input.metadata,
+        tx: input.tx,
+      })
+    );
+  }
+
+  if (input.customerNotification && input.customerNotification.targetUserId) {
+    tasks.push(
+      createNotification({
+        audience: "user",
+        targetUserId: input.customerNotification.targetUserId,
+        requiredPermission: null,
+        type: input.customerNotification.type ?? "info",
+        category: input.category,
+        title: input.customerNotification.title,
+        message: input.customerNotification.message,
+        href: input.customerNotification.href ?? null,
         actorId: input.actor?.id ?? null,
         actorName: input.actor?.name ?? input.actor?.email ?? null,
         entityType: input.entityType,

@@ -41,6 +41,7 @@ export async function GET(req: NextRequest) {
 
     if (!hasPaginationParam) {
       const products = await prisma.product.findMany({
+        where: { deletedAt: null },
         orderBy: { createdAt: "desc" },
       });
 
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
     const sortOrder = parseSortOrder(sp.get("sortOrder"));
     const dateFilter = parseDateRangeFilter(sp);
 
-    const conditions: Prisma.ProductWhereInput[] = [];
+    const conditions: Prisma.ProductWhereInput[] = [{ deletedAt: null }];
     if (category && category.toLowerCase() !== "all") {
       conditions.push({ category: { equals: category, mode: "insensitive" } });
     }
@@ -297,7 +298,7 @@ export async function POST(req: NextRequest) {
           type: "success",
           title: "New Product Added",
           message: `"${newProduct.title}" (${newProduct.category}) added by ${auth.session.name}.`,
-          href: "/admin/products",
+          href: `/admin/products?open=${encodeURIComponent(newProduct.id)}`,
           requiredPermission: PERMISSIONS.PRODUCTS_READ,
         },
       });

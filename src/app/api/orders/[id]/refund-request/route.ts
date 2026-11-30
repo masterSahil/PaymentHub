@@ -170,8 +170,15 @@ export async function POST(
         type: "warning",
         title: "New Refund Request",
         message: `${session.name} requested ₹${txResult.refund.amount.toFixed(2)} refund on ${txResult.invoiceNumber}.`,
-        href: "/admin/refunds",
+        href: `/admin/refunds?open=${encodeURIComponent(txResult.refund.id)}`,
         requiredPermission: PERMISSIONS.REFUNDS_READ,
+      },
+      customerNotification: {
+        targetUserId: session.userId,
+        type: "info",
+        title: "Refund Request Submitted",
+        message: `Your ₹${txResult.refund.amount.toFixed(2)} refund request for ${txResult.invoiceNumber} is under review.`,
+        href: `/my-orders?open=${encodeURIComponent(txResult.refund.orderId)}`,
       },
     });
 

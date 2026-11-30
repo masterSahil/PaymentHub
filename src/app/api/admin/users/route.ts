@@ -72,9 +72,10 @@ export async function GET(req: NextRequest) {
     const sortOrder = parseSortOrder(searchParams.get("sortOrder"));
     const dateFilter = parseDateRangeFilter(searchParams);
 
-    // Only include customer accounts (exclude admin roles)
+    // Only include active/non-deleted customer accounts (exclude admin roles)
     const where: Prisma.UserWhereInput = {
       role: "user",
+      deletedAt: null,
       ...(statusFilter === "active" ? { isActive: true } : {}),
       ...(statusFilter === "inactive" ? { isActive: false } : {}),
       ...(dateFilter ? { createdAt: dateFilter } : {}),
@@ -95,7 +96,7 @@ export async function GET(req: NextRequest) {
     const [allCustomersForStats, filteredTotalCount, orderCountMap] =
       await Promise.all([
         prisma.user.findMany({
-          where: { role: "user" },
+          where: { role: "user", deletedAt: null },
           select: { id: true, createdAt: true },
         }),
         prisma.user.count({ where }),

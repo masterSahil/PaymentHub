@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
     const dateFilter = parseDateRangeFilter(sp);
 
     const conditions: Prisma.UserWhereInput[] = [
-      { role: { in: ["admin", "staff"] } },
+      { role: { in: ["admin", "staff"] }, deletedAt: null },
     ];
 
     if (statusFilter === "active") {
@@ -73,7 +73,10 @@ export async function GET(req: NextRequest) {
           { email: { contains: search, mode: "insensitive" } },
           {
             assignedRole: {
-              is: { name: { contains: search, mode: "insensitive" } },
+              is: {
+                name: { contains: search, mode: "insensitive" },
+                deletedAt: null,
+              },
             },
           },
         ],
@@ -85,11 +88,11 @@ export async function GET(req: NextRequest) {
     const [allPortalMembers, filteredTotalCount, rolesCount] =
       await Promise.all([
         prisma.user.findMany({
-          where: { role: { in: ["admin", "staff"] } },
+          where: { role: { in: ["admin", "staff"] }, deletedAt: null },
           select: { id: true, role: true, roleId: true, isActive: true },
         }),
         prisma.user.count({ where }),
-        prisma.role.count(),
+        prisma.role.count({ where: { deletedAt: null } }),
       ]);
 
     const pagination = buildPaginationResult(page, limit, filteredTotalCount);
@@ -181,8 +184,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const existingEmail = await prisma.user.findUnique({
-      where: { email },
+    const existingEmail = await prisma.user.findFirst({
+      where: { email, deletedAt: null },
       select: { id: true },
     });
     if (existingEmail) {
@@ -246,7 +249,7 @@ export async function POST(req: NextRequest) {
         type: "success",
         title: "Admin Member Added",
         message: `${formatted.name} was added as "${formatted.roleName}" by ${auth.session.name}.`,
-        href: "/admin/team",
+        href: `/admin/team?tab=members&openMember=${encodeURIComponent(formatted.id)}`,
         requiredPermission: PERMISSIONS.TEAM_READ,
       },
     });

@@ -144,9 +144,28 @@ export async function POST(req: NextRequest) {
           type: nextRefundStatus === "failed" ? "error" : "info",
           title: "Razorpay Refund Webhook",
           message: `Event ${eventName} (${nextRefundStatus}) on ${order.invoiceNumber}.`,
-          href: "/admin/refunds",
+          href: `/admin/refunds?razorpayRefundId=${encodeURIComponent(refundEntity.id)}`,
           requiredPermission: PERMISSIONS.REFUNDS_READ,
         },
+        customerNotification: order.userId
+          ? {
+              targetUserId: order.userId,
+              type:
+                nextRefundStatus === "failed"
+                  ? "error"
+                  : nextRefundStatus === "processed"
+                  ? "success"
+                  : "info",
+              title:
+                nextRefundStatus === "failed"
+                  ? "Refund Failed"
+                  : nextRefundStatus === "processed"
+                  ? "Refund Processed"
+                  : "Refund Update",
+              message: `Refund status for ${order.invoiceNumber} is now ${nextRefundStatus}.`,
+              href: `/my-orders?open=${encodeURIComponent(order.id)}`,
+            }
+          : false,
       });
       return NextResponse.json({
         received: true,
@@ -210,9 +229,18 @@ export async function POST(req: NextRequest) {
           type: "success",
           title: "Payment Confirmed via Webhook",
           message: `${order.invoiceNumber} marked Paid via ${eventName}.`,
-          href: "/admin/orders",
+          href: `/admin/orders?open=${encodeURIComponent(order.id)}`,
           requiredPermission: PERMISSIONS.ORDERS_READ,
         },
+        customerNotification: order.userId
+          ? {
+              targetUserId: order.userId,
+              type: "success",
+              title: "Payment Confirmed",
+              message: `Your payment for order ${order.invoiceNumber} has been confirmed.`,
+              href: `/my-orders?open=${encodeURIComponent(order.id)}`,
+            }
+          : false,
       });
 
       return NextResponse.json({
@@ -265,9 +293,18 @@ export async function POST(req: NextRequest) {
           type: "error",
           title: "Payment Failed Webhook",
           message: `${order.invoiceNumber} payment failed (${eventName}).`,
-          href: "/admin/orders",
+          href: `/admin/orders?open=${encodeURIComponent(order.id)}`,
           requiredPermission: PERMISSIONS.ORDERS_READ,
         },
+        customerNotification: order.userId
+          ? {
+              targetUserId: order.userId,
+              type: "error",
+              title: "Payment Failed",
+              message: `Payment failed for order ${order.invoiceNumber}. Open to review details.`,
+              href: `/my-orders?open=${encodeURIComponent(order.id)}`,
+            }
+          : false,
       });
 
       return NextResponse.json({

@@ -79,8 +79,8 @@ export const resolveAuthSession = cache(
       return { status: "unauthenticated", user: null, hasCookie: true };
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: payload.userId },
+    const user = await prisma.user.findFirst({
+      where: { id: payload.userId, deletedAt: null },
       select: {
         id: true,
         name: true,
@@ -93,6 +93,7 @@ export const resolveAuthSession = cache(
             id: true,
             name: true,
             permissions: true,
+            deletedAt: true,
           },
         },
         isActive: true,
@@ -108,10 +109,15 @@ export const resolveAuthSession = cache(
       return { status: "deactivated", user: null, hasCookie: true };
     }
 
+    const activeRole =
+      user.assignedRole && !user.assignedRole.deletedAt
+        ? user.assignedRole
+        : null;
+
     const effectivePermissions = resolveEffectivePermissions({
       role: user.role,
-      roleId: user.roleId,
-      rolePermissions: user.assignedRole?.permissions,
+      roleId: activeRole ? user.roleId : null,
+      rolePermissions: activeRole?.permissions,
       directPermissions: user.permissions,
     });
 
@@ -123,11 +129,11 @@ export const resolveAuthSession = cache(
         email: user.email,
         name: user.name,
         role: user.role,
-        roleId: user.roleId,
+        roleId: activeRole ? user.roleId : null,
         roleName: resolveRoleDisplayName({
           role: user.role,
-          roleId: user.roleId,
-          assignedRoleName: user.assignedRole?.name,
+          roleId: activeRole ? user.roleId : null,
+          assignedRoleName: activeRole?.name,
         }),
         permissions: effectivePermissions,
         createdAt: user.createdAt,

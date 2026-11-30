@@ -32,6 +32,7 @@ import {
   appendDateRangeParams,
   useAdminTableState,
 } from "@/hooks/useAdminTableState";
+import { useNotificationDeepLink } from "@/hooks/useNotificationDeepLink";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
@@ -234,6 +235,37 @@ function AdminCustomersContent() {
       detailAbortRef.current?.abort();
     };
   }, []);
+
+  const openUserId = (searchParams.get("open") || "").trim();
+  useNotificationDeepLink(openUserId ? `user:${openUserId}` : "", async (isCurrent) => {
+    try {
+      const { ok, data } = await fetchJsonWithTimeout<{
+        success?: boolean;
+        error?: string;
+        customer?: CustomerDetail;
+        recentOrders?: CustomerRecentOrder[];
+      }>(`/api/admin/users/${encodeURIComponent(openUserId)}`);
+      if (!isCurrent()) return;
+      if (ok && data.success && data.customer) {
+        setSelectedCustomer(data.customer);
+        setDetailData(data.customer);
+        setRecentOrders(Array.isArray(data.recentOrders) ? data.recentOrders : []);
+        setDetailError(null);
+        setDetailLoading(false);
+      } else {
+        appToast.warning(
+          "Customer unavailable",
+          data.error || "This customer account was not found."
+        );
+      }
+    } catch (err: unknown) {
+      if (!isCurrent()) return;
+      appToast.error(
+        "Failed to open customer",
+        getErrorMessage(err, "Failed to load customer details.")
+      );
+    }
+  });
 
   const openDetailsDrawer = useCallback(async (customer: AdminCustomerRow) => {
     detailAbortRef.current?.abort();

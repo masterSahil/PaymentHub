@@ -87,8 +87,8 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const existingAccount = await prisma.user.findUnique({
-        where: { email: customerEmail },
+      const existingAccount = await prisma.user.findFirst({
+        where: { email: customerEmail, deletedAt: null },
         select: { isActive: true },
       });
       if (existingAccount && !existingAccount.isActive) {
@@ -129,7 +129,7 @@ export async function POST(req: NextRequest) {
     // 3. Fetch authoritative product prices & stock from PostgreSQL
     const productIds = Array.from(new Set(requestedLines.map((l) => l.id)));
     const dbProducts: Product[] = await prisma.product.findMany({
-      where: { id: { in: productIds } },
+      where: { id: { in: productIds }, deletedAt: null },
     });
 
     const productMap = new Map<string, Product>(
@@ -256,7 +256,7 @@ export async function POST(req: NextRequest) {
           ? "New Guest Order Initiated"
           : "New Order Initiated",
         message: `${customerName}${isGuestCheckout ? " (Guest)" : ""} started checkout ${newOrder.invoiceNumber} for ₹${totalAmount.toFixed(2)}.`,
-        href: "/admin/orders",
+        href: `/admin/orders?open=${encodeURIComponent(newOrder.id)}`,
         requiredPermission: PERMISSIONS.ORDERS_READ,
       },
     });

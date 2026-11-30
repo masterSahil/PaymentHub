@@ -35,11 +35,11 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedEmail = email.toLowerCase().trim();
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
+    const user = await prisma.user.findFirst({
+      where: { email: normalizedEmail, deletedAt: null },
       include: {
         assignedRole: {
-          select: { id: true, name: true, permissions: true },
+          select: { id: true, name: true, permissions: true, deletedAt: true },
         },
       },
     });
@@ -105,8 +105,14 @@ export async function POST(req: NextRequest) {
           type: "warning",
           title: "Blocked Deactivated Login",
           message: `${user.name} (${user.email}) attempted to sign in while deactivated.`,
-          href: "/admin/users",
-          requiredPermission: PERMISSIONS.USERS_READ,
+          href:
+            user.role === "user"
+              ? `/admin/users?open=${encodeURIComponent(user.id)}`
+              : `/admin/team?tab=members&openMember=${encodeURIComponent(user.id)}`,
+          requiredPermission:
+            user.role === "user"
+              ? PERMISSIONS.USERS_READ
+              : PERMISSIONS.TEAM_READ,
         },
       });
       const response = NextResponse.json(
@@ -120,16 +126,21 @@ export async function POST(req: NextRequest) {
       return response;
     }
 
+    const activeRole =
+      user.assignedRole && !user.assignedRole.deletedAt
+        ? user.assignedRole
+        : null;
+
     const effectivePermissions = resolveEffectivePermissions({
       role: user.role,
-      roleId: user.roleId,
-      rolePermissions: user.assignedRole?.permissions,
+      roleId: activeRole ? user.roleId : null,
+      rolePermissions: activeRole?.permissions,
       directPermissions: user.permissions,
     });
     const roleName = resolveRoleDisplayName({
       role: user.role,
-      roleId: user.roleId,
-      assignedRoleName: user.assignedRole?.name,
+      roleId: activeRole ? user.roleId : null,
+      assignedRoleName: activeRole?.name,
     });
 
     const token = signToken({
@@ -137,7 +148,7 @@ export async function POST(req: NextRequest) {
       email: user.email,
       name: user.name,
       role: user.role,
-      roleId: user.roleId,
+      roleId: activeRole ? user.roleId : null,
       roleName,
     });
 

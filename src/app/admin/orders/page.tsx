@@ -28,6 +28,7 @@ import {
   type DateRangeValue,
   useAdminTableState,
 } from "@/hooks/useAdminTableState";
+import { useNotificationDeepLink } from "@/hooks/useNotificationDeepLink";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { useAdminNotifications } from "@/context/AdminNotificationContext";
@@ -119,6 +120,7 @@ function AdminOrdersContent() {
     onSortingChange,
     onPageChange,
     onLimitChange,
+    searchParams,
   } = useAdminTableState({ validSortKeys: VALID_ORDER_SORTS });
 
   const [orders, setOrders] = useState<AdminOrderRow[]>([]);
@@ -156,6 +158,26 @@ function AdminOrdersContent() {
 
   const appToast = useToast();
   const { refreshNotifications } = useAdminNotifications();
+
+  const openOrderId = (searchParams.get("open") || "").trim();
+  useNotificationDeepLink(openOrderId ? `order:${openOrderId}` : "", async (isCurrent) => {
+    try {
+      const { ok, data } = await fetchJsonWithTimeout<{
+        success?: boolean;
+        order?: AdminOrderRow;
+        error?: string;
+      }>(`/api/admin/orders/${encodeURIComponent(openOrderId)}`);
+      if (!isCurrent()) return;
+      if (ok && data.success && data.order) {
+        setDetailOrder(data.order);
+      } else {
+        appToast.warning("Order unavailable", data.error || "Could not open order details.");
+      }
+    } catch (err: unknown) {
+      if (!isCurrent()) return;
+      appToast.error("Failed to open order", getErrorMessage(err, "Failed to load order details."));
+    }
+  });
 
   const fetchOrders = useCallback(async () => {
     try {
