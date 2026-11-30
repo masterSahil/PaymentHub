@@ -37,7 +37,8 @@ import {
 import { downloadRawCsvRows, type CsvCellValue } from "@/lib/csv";
 import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
-import { formatDate, formatDateParts, formatINR } from "@/lib/utils";
+import { getReceiptPdfUrl } from "@/lib/receipt-url";
+import { formatDate, formatDateParts, formatINR, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -80,6 +81,7 @@ export default function AdminDashboardPage() {
   const [selectedRefund, setSelectedRefund] = useState<PendingRefundRow | null>(
     null
   );
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -95,9 +97,10 @@ export default function AdminDashboardPage() {
     }>(`/api/admin/stats${qs ? `?${qs}` : ""}`, { signal: controller.signal })
       .then(({ ok, status, data }) => {
         if (!ok) {
-          throw new Error(data.error || `HTTP ${status}`);
+          throw new Error(data.error || `Failed to load dashboard (${status}).`);
         }
         if (controller.signal.aborted) return;
+        setLoadError(null);
         if (data.stats) setStats(data.stats);
         if (Array.isArray(data.pendingRefunds)) {
           setPendingRefunds(data.pendingRefunds);
@@ -105,7 +108,7 @@ export default function AdminDashboardPage() {
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted || isAbortError(err)) return;
-        console.error("[Admin Dashboard Fetch Error]", err);
+        setLoadError(getErrorMessage(err, "Failed to load dashboard overview."));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -121,11 +124,12 @@ export default function AdminDashboardPage() {
     const params = new URLSearchParams({ all: "true" });
     appendDateRangeParams(params, dateRange);
 
-    const res = await fetch(`/api/admin/stats?${params.toString()}`, {
-      cache: "no-store",
-    });
-    const data = await res.json();
-    if (!res.ok) {
+    const { ok, data } = await fetchJsonWithTimeout<{
+      stats?: AdminStats;
+      pendingRefunds?: PendingRefundRow[];
+      error?: string;
+    }>(`/api/admin/stats?${params.toString()}`);
+    if (!ok) {
       throw new Error(data.error || "Failed to export dashboard data.");
     }
 
@@ -200,13 +204,15 @@ export default function AdminDashboardPage() {
           const inv = item.order?.invoiceNumber || "";
           return (
             <div className="inline-flex items-center gap-1">
-              <Link
-                href={`/orders/${item.orderId}/receipt`}
+              <a
+                href={getReceiptPdfUrl(item.orderId)}
+                target="_blank"
+                rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
                 className="font-semibold text-slate-900 hover:text-blue-600 transition-colors"
               >
                 {inv || item.orderId}
-              </Link>
+              </a>
               {inv && <CopyButton value={inv} label="Invoice number" />}
             </div>
           );
@@ -288,7 +294,8 @@ export default function AdminDashboardPage() {
                 },
                 {
                   label: "View Receipt",
-                  href: `/orders/${item.orderId}/receipt`,
+                  href: getReceiptPdfUrl(item.orderId),
+                  newTab: true,
                   icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
                 },
                 {
@@ -344,11 +351,14 @@ export default function AdminDashboardPage() {
         />
       </div>
 
-      {exportError && (
+      {(loadError || exportError) && (
         <FormAlert
           type="error"
-          message={exportError}
-          onDismiss={() => setExportError(null)}
+          message={(loadError || exportError) as string}
+          onDismiss={() => {
+            setLoadError(null);
+            setExportError(null);
+          }}
         />
       )}
 

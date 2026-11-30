@@ -1,5 +1,13 @@
 export const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 
+interface FetchJsonResult<T> {
+  ok: boolean;
+  status: number;
+  data: T;
+}
+
+const inFlightGetRequests = new Map<string, Promise<FetchJsonResult<unknown>>>();
+
 export function isAbortError(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -9,19 +17,49 @@ export function isAbortError(error: unknown): boolean {
   );
 }
 
-/**
- * Executes a `fetch` with `cache: "no-store"`, automatic timeout cancellation,
- * and external AbortSignal chaining so slow or superseded requests abort cleanly.
- */
-export async function fetchJsonWithTimeout<T = Record<string, unknown>>(
+function createAbortError(): Error {
+  if (typeof DOMException !== "undefined") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const err = new Error("The operation was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
+function raceWithExternalAbort<T>(
+  promise: Promise<T>,
+  externalSignal?: AbortSignal | null
+): Promise<T> {
+  if (!externalSignal) return promise;
+  if (externalSignal.aborted) {
+    return Promise.reject(createAbortError());
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(createAbortError());
+    };
+    externalSignal.addEventListener("abort", onAbort, { once: true });
+
+    promise.then(
+      (value) => {
+        externalSignal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        externalSignal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function executeTimedJsonFetch<T>(
   url: string,
-  options: RequestInit & { timeoutMs?: number } = {}
-): Promise<{ ok: boolean; status: number; data: T }> {
-  const {
-    timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
-    signal: externalSignal,
-    ...rest
-  } = options;
+  options: RequestInit,
+  timeoutMs: number,
+  externalSignal?: AbortSignal | null
+): Promise<FetchJsonResult<T>> {
   const controller = new AbortController();
   let timedOut = false;
 
@@ -41,7 +79,7 @@ export async function fetchJsonWithTimeout<T = Record<string, unknown>>(
 
   try {
     const res = await fetch(url, {
-      ...rest,
+      ...options,
       cache: "no-store",
       signal: controller.signal,
     });
@@ -62,3 +100,47 @@ export async function fetchJsonWithTimeout<T = Record<string, unknown>>(
   }
 }
 
+/**
+ * Executes a `fetch` with `cache: "no-store"`, automatic timeout cancellation,
+ * and concurrent GET deduplication so React Strict Mode remounts or parallel mounts
+ * reuse the in-flight request without canceling active sockets in DevTools.
+ */
+export async function fetchJsonWithTimeout<T = Record<string, unknown>>(
+  url: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<FetchJsonResult<T>> {
+  const {
+    timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+    signal: externalSignal,
+    ...rest
+  } = options;
+
+  const method = (rest.method ?? "GET").toUpperCase();
+  const canDeduplicate =
+    method === "GET" &&
+    rest.body === undefined &&
+    rest.headers === undefined;
+
+  if (!canDeduplicate) {
+    return executeTimedJsonFetch<T>(url, rest, timeoutMs, externalSignal);
+  }
+
+  if (externalSignal?.aborted) {
+    throw createAbortError();
+  }
+
+  let shared = inFlightGetRequests.get(url) as
+    | Promise<FetchJsonResult<T>>
+    | undefined;
+
+  if (!shared) {
+    shared = executeTimedJsonFetch<T>(url, rest, timeoutMs).finally(() => {
+      if (inFlightGetRequests.get(url) === shared) {
+        inFlightGetRequests.delete(url);
+      }
+    });
+    inFlightGetRequests.set(url, shared as Promise<FetchJsonResult<unknown>>);
+  }
+
+  return raceWithExternalAbort(shared, externalSignal);
+}

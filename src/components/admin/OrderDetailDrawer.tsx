@@ -1,7 +1,6 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
 import {
   Receipt,
   User,
@@ -16,6 +15,7 @@ import {
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer";
 import CopyButton from "@/components/ui/CopyButton";
 import { OrderStatusBadge, RefundStatusBadge } from "@/components/ui/StatusBadge";
+import { getReceiptPdfUrl } from "@/lib/receipt-url";
 import {
   computeClientRefundSummary,
   type ClientRefundLike,
@@ -195,14 +195,16 @@ export default function OrderDetailDrawer({
             >
               Close
             </button>
-            <Link
-              href={`/orders/${order.id}/receipt`}
+            <a
+              href={getReceiptPdfUrl(order.id)}
+              target="_blank"
+              rel="noopener noreferrer"
               onClick={onClose}
               className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors"
             >
               <FileText className="w-3.5 h-3.5 text-slate-500" />
               <span>View Receipt</span>
-            </Link>
+            </a>
             {canSync && onSync && (
               <button
                 type="button"

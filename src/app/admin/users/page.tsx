@@ -9,7 +9,6 @@ import {
   UserPlus,
   ShoppingBag,
   UserX,
-  AlertTriangle,
   Eye,
   Loader2,
   User,
@@ -228,7 +227,19 @@ function AdminCustomersContent() {
     setRefreshing,
   ]);
 
+  const detailAbortRef = React.useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      detailAbortRef.current?.abort();
+    };
+  }, []);
+
   const openDetailsDrawer = useCallback(async (customer: AdminCustomerRow) => {
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+
     setSelectedCustomer(customer);
     setDetailData(null);
     setRecentOrders([]);
@@ -236,11 +247,14 @@ function AdminCustomersContent() {
     setDetailLoading(true);
 
     try {
-      const res = await fetch(`/api/admin/users/${customer.id}`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
+      const { ok, data } = await fetchJsonWithTimeout<{
+        success?: boolean;
+        error?: string;
+        customer?: CustomerDetail;
+        recentOrders?: CustomerRecentOrder[];
+      }>(`/api/admin/users/${customer.id}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (!ok || !data.success || !data.customer) {
         throw new Error(data.error || "Failed to load customer details.");
       }
       setDetailData(data.customer);
@@ -248,11 +262,14 @@ function AdminCustomersContent() {
         Array.isArray(data.recentOrders) ? data.recentOrders : []
       );
     } catch (err: unknown) {
+      if (controller.signal.aborted || isAbortError(err)) return;
       setDetailError(
         getErrorMessage(err, "Failed to load customer account details.")
       );
     } finally {
-      setDetailLoading(false);
+      if (!controller.signal.aborted) {
+        setDetailLoading(false);
+      }
     }
   }, []);
 
@@ -263,13 +280,17 @@ function AdminCustomersContent() {
       const nextIsActive = !customer.isActive;
 
       try {
-        const res = await fetch(`/api/admin/users/${customer.id}/status`, {
+        const { ok, data } = await fetchJsonWithTimeout<{
+          success?: boolean;
+          error?: string;
+          message?: string;
+          user?: { isActive?: boolean };
+        }>(`/api/admin/users/${customer.id}/status`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ isActive: nextIsActive }),
         });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
+        if (!ok || !data.success) {
           throw new Error(data.error || "Failed to update customer status.");
         }
 
@@ -429,11 +450,11 @@ function AdminCustomersContent() {
     if (statusFilter !== "all") params.set("status", statusFilter);
     appendDateRangeParams(params, dateRange);
 
-    const res = await fetch(`/api/admin/users?${params.toString()}`, {
-      cache: "no-store",
-    });
-    const data = await res.json();
-    if (!res.ok) {
+    const { ok, data } = await fetchJsonWithTimeout<{
+      users?: AdminCustomerRow[];
+      error?: string;
+    }>(`/api/admin/users?${params.toString()}`);
+    if (!ok) {
       throw new Error(data.error || "Failed to export customers.");
     }
 
@@ -632,53 +653,49 @@ function AdminCustomersContent() {
       >
         {selectedCustomer && (
           <div className="p-6 space-y-5 text-sm">
-            {/* Profile Summary */}
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-base font-bold text-slate-900 truncate">
-                    {detailData?.name ?? selectedCustomer.name}
-                  </p>
-                  <div className="inline-flex items-center gap-1 mt-0.5 max-w-full">
-                    <p className="text-sm text-slate-500 truncate">
-                      {detailData?.email ?? selectedCustomer.email}
-                    </p>
-                    <CopyButton
-                      value={detailData?.email ?? selectedCustomer.email}
-                      label="Email address"
-                    />
-                  </div>
-                </div>
-                <BooleanStatusBadge
-                  active={detailData?.isActive ?? selectedCustomer.isActive}
-                />
-              </div>
-
-              <div className="pt-2.5 border-t border-slate-200/70 text-xs">
-                <div>
-                  <span className="text-slate-400 block">Joined</span>
-                  <span className="text-slate-700 font-semibold">
-                    {formatDate(
-                      detailData?.createdAt ?? selectedCustomer.createdAt
-                    )}
-                  </span>
-                </div>
-              </div>
-            </div>
-
             {detailLoading ? (
-              <div className="py-10 flex items-center justify-center gap-2 text-slate-500">
-                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                <span>Loading customer activity...</span>
+              <div className="py-16 flex flex-col items-center justify-center gap-2.5 text-slate-500">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                <span>Loading customer details...</span>
               </div>
             ) : detailError ? (
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{detailError}</span>
-              </div>
+              <FormAlert
+                type="error"
+                message={detailError}
+                onDismiss={() => setDetailError(null)}
+              />
             ) : (
               detailData && (
                 <>
+                  {/* Profile Summary */}
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-base font-bold text-slate-900 truncate">
+                          {detailData.name}
+                        </p>
+                        <div className="inline-flex items-center gap-1 mt-0.5 max-w-full">
+                          <p className="text-sm text-slate-500 truncate">
+                            {detailData.email}
+                          </p>
+                          <CopyButton
+                            value={detailData.email}
+                            label="Email address"
+                          />
+                        </div>
+                      </div>
+                      <BooleanStatusBadge active={detailData.isActive} />
+                    </div>
+
+                    <div className="pt-2.5 border-t border-slate-200/70 text-xs">
+                      <div>
+                        <span className="text-slate-400 block">Joined</span>
+                        <span className="text-slate-700 font-semibold">
+                          {formatDate(detailData.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                   {/* Order Metrics */}
                   <div className="grid grid-cols-2 gap-3">
                     <div className="p-3.5 rounded-xl border border-slate-200/80 bg-white">

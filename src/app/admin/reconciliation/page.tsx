@@ -44,6 +44,7 @@ import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { DEFAULT_ADMIN_PAGE_LIMIT, MAX_ADMIN_PAGE_LIMIT } from "@/lib/constants";
 import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
+import { getReceiptPdfUrl } from "@/lib/receipt-url";
 import { formatDateParts, formatINR, getErrorMessage } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -569,7 +570,8 @@ function AdminReconciliationContent() {
                 },
                 {
                   label: "View Receipt",
-                  href: `/orders/${order.id}/receipt`,
+                  href: getReceiptPdfUrl(order.id),
+                  newTab: true,
                   icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
                 },
               ]}
@@ -662,7 +664,8 @@ function AdminReconciliationContent() {
                 },
                 {
                   label: "View Receipt",
-                  href: `/orders/${ref.orderId}/receipt`,
+                  href: getReceiptPdfUrl(ref.orderId),
+                  newTab: true,
                   icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
                 },
               ]}

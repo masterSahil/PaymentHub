@@ -41,6 +41,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const userRef = useRef<AuthUser | null>(null);
   const pathnameRef = useRef<string | null>(pathname);
   const requestIdRef = useRef(0);
+  const lastVerifiedAtRef = useRef(0);
   const inFlightRef = useRef<{ id: number; promise: Promise<void> } | null>(
     null
   );
@@ -77,6 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         const nextUser: AuthUser | null = data.user || null;
         userRef.current = nextUser;
+        lastVerifiedAtRef.current = Date.now();
         setUserState(nextUser);
 
         if (!nextUser && data.reason === "deactivated") {
@@ -115,7 +117,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshAuth();
   }, [pathname, refreshAuth]);
 
-  // Re-verify active sessions when returning to this tab or window
+  // Re-verify active sessions when returning to this tab or window (throttled to avoid DevTools focus bursts)
   useEffect(() => {
     const handleVisibilityOrFocus = () => {
       if (!userRef.current) return;
@@ -123,6 +125,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         typeof document !== "undefined" &&
         document.visibilityState === "hidden"
       ) {
+        return;
+      }
+      if (Date.now() - lastVerifiedAtRef.current < 3_000) {
         return;
       }
       void refreshAuth();

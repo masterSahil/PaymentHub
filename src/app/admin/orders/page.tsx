@@ -34,6 +34,7 @@ import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { downloadCsvFile } from "@/lib/csv";
 import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
+import { getReceiptPdfUrl } from "@/lib/receipt-url";
 import {
   computeClientRefundSummary,
   getOrderStatusMeta,
@@ -342,7 +343,7 @@ function AdminOrdersContent() {
         id: "invoiceNumber",
         header: "Order Reference",
         cell: ({ row }) => (
-          <div className="inline-flex items-center gap-1">
+          <div className="inline-flex items-center gap-1 whitespace-nowrap">
             <span className="font-semibold text-slate-800">
               {row.original.invoiceNumber}
             </span>
@@ -361,11 +362,11 @@ function AdminOrdersContent() {
           const email = row.original.paymentDetails?.email || row.original.user?.email;
           return (
             <div className="min-w-0">
-              <div className="text-slate-700 font-medium truncate max-w-[160px]">
+              <div className="text-slate-700 font-medium truncate max-w-[140px]">
                 {row.original.user?.name || "Customer"}
               </div>
               {email && (
-                <div className="inline-flex items-center gap-1 max-w-[190px]">
+                <div className="inline-flex items-center gap-1 max-w-[165px]">
                   <span className="text-xs text-slate-400 truncate">{email}</span>
                   <CopyButton value={email} label="Email address" />
                 </div>
@@ -379,7 +380,7 @@ function AdminOrdersContent() {
         id: "product",
         header: "Product",
         cell: ({ row }) => (
-          <span className="text-slate-700 font-medium block max-w-xs truncate">
+          <span className="text-slate-700 font-medium block max-w-[180px] xl:max-w-[240px] truncate">
             {row.original.product?.title || "Product Purchase"}
           </span>
         ),
@@ -396,7 +397,7 @@ function AdminOrdersContent() {
             order.refunds || []
           );
           return (
-            <div className="font-bold text-slate-900 tabular-nums">
+            <div className="font-bold text-slate-900 tabular-nums whitespace-nowrap">
               <div>{formatINR(Number(order.amount))}</div>
               {refundSummary.processedAmount > 0 && (
                 <div className="text-xs font-semibold text-indigo-600 mt-0.5">
@@ -485,7 +486,8 @@ function AdminOrdersContent() {
                 },
                 {
                   label: "View Receipt",
-                  href: `/orders/${order.id}/receipt`,
+                  href: getReceiptPdfUrl(order.id),
+                  newTab: true,
                   icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
                 },
                 {

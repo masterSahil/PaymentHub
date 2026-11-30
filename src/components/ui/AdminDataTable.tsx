@@ -223,7 +223,7 @@ export default function AdminDataTable<TData>({
                       return (
                         <th
                           key={header.id}
-                          className={`py-3 px-4 first:pl-5 last:pr-5 text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap ${alignClass} ${
+                          className={`py-3 px-3.5 first:pl-5 last:pr-5 text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap ${alignClass} ${
                             meta?.thClassName ?? ""
                           }`}
                         >
@@ -295,7 +295,7 @@ export default function AdminDataTable<TData>({
                       return (
                         <td
                           key={cell.id}
-                          className={`py-3.5 px-4 first:pl-5 last:pr-5 text-sm text-slate-700 align-middle ${alignClass} ${
+                          className={`py-3.5 px-3.5 first:pl-5 last:pr-5 text-sm text-slate-700 align-middle ${alignClass} ${
                             meta?.tdClassName ?? ""
                           }`}
                         >
