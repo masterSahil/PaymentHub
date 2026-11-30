@@ -11,6 +11,7 @@ import GuestOrAuthModal, {
   type GuestCheckoutInfo,
 } from "@/components/checkout/GuestOrAuthModal";
 import { ACCOUNT_DEACTIVATED_CODE } from "@/lib/constants";
+import { getReceiptPdfUrl } from "@/lib/receipt-url";
 import { buildErrorPageUrl, getErrorMessage } from "@/lib/utils";
 import {
   ShieldCheck,
@@ -466,12 +467,14 @@ export default function CheckoutPage() {
               <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm space-y-1.5">
                 <p>{error}</p>
                 {failedOrderId && (
-                  <Link
-                    href={`/orders/${failedOrderId}/receipt`}
+                  <a
+                    href={getReceiptPdfUrl(failedOrderId)}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-block font-semibold underline hover:text-rose-900"
                   >
                     View Failed Receipt →
-                  </Link>
+                  </a>
                 )}
               </div>
             )}

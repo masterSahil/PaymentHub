@@ -24,6 +24,7 @@ import {
   useTableControls,
 } from "@/hooks/useAdminTableState";
 import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
+import { getReceiptPdfUrl } from "@/lib/receipt-url";
 import { computeClientRefundSummary } from "@/lib/refund-status";
 import { formatDateParts, formatINR, getErrorMessage } from "@/lib/utils";
 
@@ -315,7 +316,8 @@ export default function MyReceiptsPage() {
                 },
                 {
                   label: "Download Receipt",
-                  href: `/orders/${orderId}/receipt`,
+                  href: getReceiptPdfUrl(orderId),
+                  newTab: true,
                   icon: <Download className="w-3.5 h-3.5 text-slate-500" />,
                 },
                 {

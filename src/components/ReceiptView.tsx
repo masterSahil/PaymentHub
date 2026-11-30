@@ -2,6 +2,7 @@
 
 import React from "react";
 import { formatINR } from "@/lib/utils";
+import { getReceiptPdfUrl } from "@/lib/receipt-url";
 import { computeClientRefundSummary } from "@/lib/refund-status";
 import { BrandLogoMark } from "@/components/BrandLogo";
 import CopyButton from "@/components/ui/CopyButton";
@@ -372,6 +373,8 @@ export default function ReceiptView({
       : []),
   ];
 
+  const receiptOrderId = order.id || order._id || "";
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 sm:py-8">
       {/* Top Action Bar outside card */}
@@ -383,6 +386,18 @@ export default function ReceiptView({
           <ArrowLeft className="w-4 h-4" />
           <span>{isAdminView ? "Back to Orders" : "Back to Store"}</span>
         </Link>
+
+        {receiptOrderId && (
+          <a
+            href={getReceiptPdfUrl(receiptOrderId)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors"
+          >
+            <FileText className="w-4 h-4" />
+            <span>Open PDF Receipt</span>
+          </a>
+        )}
       </div>
 
       {topBanner && <div className="mb-4 print:hidden">{topBanner}</div>}

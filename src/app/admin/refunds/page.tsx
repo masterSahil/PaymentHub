@@ -45,6 +45,7 @@ import { useAdminNotifications } from "@/context/AdminNotificationContext";
 import { downloadCsvFile } from "@/lib/csv";
 import { fetchJsonWithTimeout, isAbortError } from "@/lib/fetch-utils";
 import { hasPermission, PERMISSIONS } from "@/lib/permissions";
+import { getReceiptPdfUrl } from "@/lib/receipt-url";
 import {
   computeClientRefundSummary,
   getRefundStatusMeta,
@@ -415,13 +416,15 @@ function AdminRefundsContent() {
           return (
             <div>
               <div className="inline-flex items-center gap-1">
-                <Link
-                  href={`/orders/${item.orderId}/receipt`}
+                <a
+                  href={getReceiptPdfUrl(item.orderId)}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
                   className="font-bold text-blue-600 hover:underline"
                 >
                   {inv || item.orderId}
-                </Link>
+                </a>
                 {inv && <CopyButton value={inv} label="Invoice number" />}
               </div>
               <div className="text-xs text-slate-400 mt-0.5">
@@ -568,7 +571,8 @@ function AdminRefundsContent() {
                 },
                 {
                   label: "View Receipt",
-                  href: `/orders/${item.orderId}/receipt`,
+                  href: getReceiptPdfUrl(item.orderId),
+                  newTab: true,
                   icon: <FileText className="w-3.5 h-3.5 text-slate-500" />,
                 },
               ]}

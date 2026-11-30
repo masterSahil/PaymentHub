@@ -9,6 +9,7 @@ export interface ActionMenuItem {
   label: string;
   icon?: React.ReactNode;
   href?: string;
+  newTab?: boolean;
   onClick?: () => void;
   variant?: "default" | "primary" | "danger";
   hidden?: boolean;
@@ -135,6 +136,23 @@ export default function ActionMenu({
               const colorClass = VARIANT_CLASSES[item.variant || "default"];
 
               if (item.href) {
+                if (item.newTab) {
+                  return (
+                    <a
+                      key={item.label}
+                      href={item.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      role="menuitem"
+                      onClick={() => setOpen(false)}
+                      className={`w-full px-3.5 py-2 flex items-center gap-2 transition-colors ${colorClass}`}
+                    >
+                      {item.icon && <span className="shrink-0">{item.icon}</span>}
+                      <span className="truncate">{item.label}</span>
+                    </a>
+                  );
+                }
+
                 return (
                   <Link
                     key={item.label}

@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { CardSkeleton } from "@/components/Skeletons";
 import { BrandLogoMark } from "@/components/BrandLogo";
 import CopyButton from "@/components/ui/CopyButton";
+import { getReceiptPdfUrl } from "@/lib/receipt-url";
 import { Check, Clock, XCircle, AlertTriangle, Download, RefreshCw, Home } from "lucide-react";
 
 function ResultContent() {
@@ -131,13 +132,15 @@ function ResultContent() {
         {/* Action Buttons */}
         <div className="space-y-2.5 pt-2">
           {isSuccess && orderId && (
-            <Link
-              href={`/orders/${orderId}/receipt`}
+            <a
+              href={getReceiptPdfUrl(orderId)}
+              target="_blank"
+              rel="noopener noreferrer"
               className="w-full py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-sm shadow-xs flex items-center justify-center gap-2 transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>View Receipt</span>
-            </Link>
+            </a>
           )}
 
           {isFailed && (
