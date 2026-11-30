@@ -119,7 +119,7 @@ async function main() {
     const hashedPassword = await bcrypt.hash("admin123", 10);
     admin = await prisma.user.create({
       data: {
-        name: "Apex Administrator",
+        name: "PaymentHub Administrator",
         email: adminEmail,
         password: hashedPassword,
         role: "admin",

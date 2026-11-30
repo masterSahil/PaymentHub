@@ -9,8 +9,8 @@ import {
   type PermissionKey,
 } from "@/lib/permissions";
 
-export const AUTH_COOKIE_NAME = "apexvault_auth_token";
-export const GUEST_ORDER_COOKIE_NAME = "apexvault_guest_orders";
+export const AUTH_COOKIE_NAME = "paymenthub_auth_token";
+export const GUEST_ORDER_COOKIE_NAME = "paymenthub_guest_orders";
 const AUTH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60;
 const MAX_GUEST_COOKIE_ORDERS = 20;
 

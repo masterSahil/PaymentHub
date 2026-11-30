@@ -25,8 +25,8 @@ import {
   type PermissionKey,
 } from "@/lib/permissions";
 
-const STORAGE_KEY = "apexvault_admin_sidebar_collapsed";
-const SIDEBAR_EVENT = "apexvault-admin-sidebar-change";
+const STORAGE_KEY = "paymenthub_admin_sidebar_collapsed";
+const SIDEBAR_EVENT = "paymenthub-admin-sidebar-change";
 
 function subscribeSidebar(callback: () => void) {
   window.addEventListener("storage", callback);
@@ -187,7 +187,7 @@ export default function AdminSidebar({
               <BrandLogoMark className="w-4 h-4" />
             </div>
             <span className="text-[17px] font-bold tracking-tight text-white truncate">
-              ApexVault
+              PaymentHub
             </span>
           </Link>
         )}

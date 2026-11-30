@@ -150,7 +150,7 @@ export default function CheckoutPage() {
         key: data.keyId,
         amount: data.amountInPaise,
         currency: data.currency,
-        name: "ApexVault",
+        name: "PaymentHub",
         description: `Order ${data.invoiceNumber}`,
         order_id: data.razorpayOrderId,
         prefill: {

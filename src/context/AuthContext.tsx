@@ -27,6 +27,7 @@ interface AuthContextType {
   loading: boolean;
   setUser: React.Dispatch<React.SetStateAction<AuthUser | null>>;
   refreshAuth: () => Promise<void>;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -135,8 +136,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshAuth]);
 
+  const logout = useCallback(async () => {
+    const res = await fetch("/api/auth/logout", { method: "POST" });
+    if (!res.ok) {
+      throw new Error("Failed to log out.");
+    }
+    setUser(null);
+  }, [setUser]);
+
   return (
-    <AuthContext.Provider value={{ user, loading, setUser, refreshAuth }}>
+    <AuthContext.Provider
+      value={{ user, loading, setUser, refreshAuth, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

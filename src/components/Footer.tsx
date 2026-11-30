@@ -25,7 +25,7 @@ export default function Footer() {
                 <BrandLogoMark className="w-5 h-5" />
               </div>
               <span className="text-xl font-bold tracking-tight text-white">
-                ApexVault
+                PaymentHub
               </span>
             </div>
             <p className="text-slate-400 text-sm leading-relaxed max-w-sm">
@@ -131,7 +131,7 @@ export default function Footer() {
         </div>
 
         <div className="border-t border-slate-800/80 mt-10 pt-6 text-center text-slate-400 text-xs">
-          © {new Date().getFullYear()} ApexVault Inc. All rights reserved. Powered by PaymentHub.
+          © {new Date().getFullYear()} PaymentHub Inc. All rights reserved.
         </div>
       </div>
     </footer>

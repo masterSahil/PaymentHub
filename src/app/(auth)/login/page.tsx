@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
+import PasswordInput from "@/components/ui/PasswordInput";
 import { BrandLogoMark } from "@/components/BrandLogo";
 import { ACCOUNT_DEACTIVATED_MESSAGE } from "@/lib/constants";
 import { isAdminPortalUser } from "@/lib/permissions";
@@ -132,7 +133,7 @@ function LoginContent() {
           <div className="h-10 w-10 rounded-xl bg-blue-600 mx-auto flex items-center justify-center text-white mb-3 shadow-xs">
             <BrandLogoMark className="w-5 h-5" />
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">Sign In to ApexVault</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Sign In to PaymentHub</h1>
           <p className="text-sm text-slate-500 mt-1">Access your purchases, invoices, and receipts</p>
         </div>
 
@@ -200,21 +201,19 @@ function LoginContent() {
           </FormField>
 
           <FormField label="Password" error={fieldErrors.password}>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (fieldErrors.password) {
-                    setFieldErrors((prev) => ({ ...prev, password: undefined }));
-                  }
-                }}
-                placeholder="••••••••"
-                className={getInputClassName(Boolean(fieldErrors.password), "pl-9")}
-              />
-            </div>
+            <PasswordInput
+              value={password}
+              autoComplete="current-password"
+              hasError={Boolean(fieldErrors.password)}
+              leftIcon={<Lock className="w-4 h-4 text-slate-400" />}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (fieldErrors.password) {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                }
+              }}
+              placeholder="••••••••"
+            />
           </FormField>
 
           <button

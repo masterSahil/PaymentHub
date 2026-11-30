@@ -25,7 +25,7 @@ interface CartContextType {
   totalAmount: number;
 }
 
-const CART_STORAGE_KEY = "apexvault_cart";
+const CART_STORAGE_KEY = "paymenthub_cart";
 const EMPTY_CART: CartItem[] = [];
 const cartListeners = new Set<() => void>();
 let cachedRawCart: string | null = null;

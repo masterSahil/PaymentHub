@@ -8,8 +8,8 @@ import { ToastProvider } from "@/context/ToastContext";
 import { Suspense } from "react";
 
 export const metadata: Metadata = {
-  title: "ApexVault | Premium Tech & Seamless Payments",
-  description: "Discover cutting-edge technology products and checkout securely with ApexVault PaymentHub.",
+  title: "PaymentHub | Premium Tech & Seamless Payments",
+  description: "Discover cutting-edge technology products and checkout securely with PaymentHub.",
 };
 
 export default function RootLayout({

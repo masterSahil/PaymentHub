@@ -85,7 +85,7 @@ export default function GlobalError({
               color: "#475569",
             }}
           >
-            ApexVault encountered an unexpected problem. Please retry or return to the homepage.
+            PaymentHub encountered an unexpected problem. Please retry or return to the homepage.
           </p>
           {digest && (
             <div

@@ -28,7 +28,7 @@ function ResultContent() {
             <BrandLogoMark className="w-4 h-4" />
           </div>
           <span className="text-lg font-bold tracking-tight text-slate-900">
-            ApexVault
+            PaymentHub
           </span>
         </Link>
 
@@ -156,13 +156,13 @@ function ResultContent() {
       {/* Footer */}
       <div className="text-center pt-8 space-y-1.5">
         <p className="text-sm text-slate-500 font-medium">
-          Thank you for shopping with ApexVault!
+          Thank you for shopping with PaymentHub!
         </p>
         <div className="flex items-center justify-center gap-1.5 text-sm font-bold text-slate-800">
           <div className="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-xs">
-            A
+            P
           </div>
-          <span>ApexVault</span>
+          <span>PaymentHub</span>
         </div>
       </div>
     </div>

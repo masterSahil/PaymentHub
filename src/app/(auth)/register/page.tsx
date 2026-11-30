@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
+import PasswordInput from "@/components/ui/PasswordInput";
 import { BrandLogoMark } from "@/components/BrandLogo";
 import {
   buildErrorPageUrl,
@@ -94,7 +95,7 @@ function RegisterContent() {
 
       toast.success(
         "Account created",
-        `Welcome to ApexVault, ${data.user?.name || name}!`
+        `Welcome to PaymentHub, ${data.user?.name || name}!`
       );
       router.push(redirectTarget || "/");
       router.refresh();
@@ -114,7 +115,7 @@ function RegisterContent() {
           <div className="h-10 w-10 rounded-xl bg-blue-600 mx-auto flex items-center justify-center text-white mb-3 shadow-xs">
             <BrandLogoMark className="w-5 h-5" />
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">Create ApexVault Account</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Create PaymentHub Account</h1>
           <p className="text-sm text-slate-500 mt-1">Ready for lightning-fast purchases</p>
         </div>
 
@@ -171,21 +172,19 @@ function RegisterContent() {
           </FormField>
 
           <FormField label="Password" error={fieldErrors.password}>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (fieldErrors.password) {
-                    setFieldErrors((prev) => ({ ...prev, password: undefined }));
-                  }
-                }}
-                placeholder="Minimum 6 characters"
-                className={getInputClassName(Boolean(fieldErrors.password), "pl-9")}
-              />
-            </div>
+            <PasswordInput
+              value={password}
+              autoComplete="new-password"
+              hasError={Boolean(fieldErrors.password)}
+              leftIcon={<Lock className="w-4 h-4 text-slate-400" />}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (fieldErrors.password) {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                }
+              }}
+              placeholder="Minimum 6 characters"
+            />
           </FormField>
 
           <button

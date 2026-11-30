@@ -490,7 +490,7 @@ export default function ReceiptView({
                   </div>
                   <div className="space-y-1">
                     <h2 className="text-base font-extrabold tracking-tight text-slate-900">
-                      ApexVault Technologies Pvt. Ltd.
+                      PaymentHub Technologies Pvt. Ltd.
                     </h2>
                     <div className="flex items-start gap-1.5 text-xs text-slate-600">
                       <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
@@ -819,7 +819,7 @@ export default function ReceiptView({
               </span>
             </p>
             <p className="font-semibold text-slate-700">
-              ApexVault PaymentHub • Authorized Receipt
+              PaymentHub • Authorized Receipt
             </p>
           </div>
         </div>

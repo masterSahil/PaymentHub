@@ -166,7 +166,7 @@ function SuccessContent() {
       {/* Footer message matching screenshot */}
       <div className="text-center pt-8">
         <p className="text-xs text-slate-500 font-medium">
-          Thank you for shopping with ApexVault!
+          Thank you for shopping with PaymentHub!
         </p>
       </div>
     </div>

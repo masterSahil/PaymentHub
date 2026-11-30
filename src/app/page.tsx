@@ -39,7 +39,7 @@ export default function HomePage() {
           <div className="lg:col-span-6 space-y-6">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-100 text-xs font-semibold text-blue-700">
               <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
-              <span>Powered by ApexVault • PaymentHub</span>
+              <span>Powered by PaymentHub</span>
             </div>
 
             <div className="space-y-4">

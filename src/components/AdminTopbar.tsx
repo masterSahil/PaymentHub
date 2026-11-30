@@ -165,7 +165,7 @@ export default function AdminTopbar({
 }: AdminTopbarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { setUser } = useAuth();
+  const { setUser, logout } = useAuth();
   const toast = useToast();
 
   const [commandOpen, setCommandOpen] = useState(false);
@@ -275,11 +275,11 @@ export default function AdminTopbar({
   const handleLogout = async () => {
     setProfileOpen(false);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      await logout();
     } catch (err) {
       console.error("[Admin Logout Error]", err);
-    } finally {
       setUser(null);
+    } finally {
       toast.info("Signed out", "Your admin session has ended.");
       router.push("/login");
       router.refresh();
@@ -378,7 +378,7 @@ export default function AdminTopbar({
 
                 <div className="py-1">
                   <Link
-                    href="/profile"
+                    href="/admin/settings#profile"
                     onClick={() => setProfileOpen(false)}
                     className="flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50 font-medium"
                   >
