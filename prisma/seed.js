@@ -123,9 +123,15 @@ async function main() {
         email: adminEmail,
         password: hashedPassword,
         role: "admin",
+        emailVerifiedAt: new Date(),
       },
     });
     console.log(`✓ Admin user created: ${adminEmail}`);
+  } else if (!admin.emailVerifiedAt) {
+    await prisma.user.update({
+      where: { id: admin.id },
+      data: { emailVerifiedAt: new Date() },
+    });
   }
 
   // 2. Seed Demo User
@@ -139,9 +145,15 @@ async function main() {
         email: userEmail,
         password: hashedPassword,
         role: "user",
+        emailVerifiedAt: new Date(),
       },
     });
     console.log(`✓ Demo user created: ${userEmail}`);
+  } else if (!user.emailVerifiedAt) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { emailVerifiedAt: new Date() },
+    });
   }
 
   // 3. Upsert All 6 Products with Accurate Details

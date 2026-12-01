@@ -1,13 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import {
-  claimGuestOrdersForUser,
-  setAuthCookie,
-  signToken,
-} from "@/lib/auth";
-import { recordActivity } from "@/lib/activity";
-import { PERMISSIONS } from "@/lib/permissions";
+import { prisma } from "@/lib/prisma";
+import { recordAuditLog } from "@/lib/audit";
+import { issueEmailOtp } from "@/lib/email-otp";
 import { getErrorMessage, isValidEmail } from "@/lib/utils";
 
 export async function POST(req: NextRequest) {
@@ -48,6 +43,7 @@ export async function POST(req: NextRequest) {
 
     const existing = await prisma.user.findFirst({
       where: { email: normalizedEmail, deletedAt: null },
+      select: { id: true },
     });
 
     if (existing) {
@@ -58,73 +54,56 @@ export async function POST(req: NextRequest) {
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
-    const newUser = await prisma.user.create({
-      data: {
+    const otpResult = await issueEmailOtp({
+      email: normalizedEmail,
+      purpose: "register",
+      recipientName: name,
+      payload: {
         name,
-        email: normalizedEmail,
-        password: hashedPassword,
-        role: "user",
+        passwordHash: hashedPassword,
       },
     });
 
-    const token = signToken({
-      userId: newUser.id,
-      email: newUser.email,
-      name: newUser.name,
-      role: newUser.role,
-    });
+    if (!otpResult.ok) {
+      return NextResponse.json(
+        {
+          error: otpResult.error,
+          code: otpResult.code,
+          ...(otpResult.retryAfterSeconds !== undefined
+            ? { retryAfterSeconds: otpResult.retryAfterSeconds }
+            : {}),
+        },
+        { status: otpResult.status }
+      );
+    }
 
-    await claimGuestOrdersForUser(newUser.id, newUser.email);
-
-    await recordActivity({
+    await recordAuditLog({
       req,
-      actor: {
-        id: newUser.id,
-        name: newUser.name,
-        email: newUser.email,
-        role: newUser.role,
-      },
-      action: "user.registered",
-      category: "user",
+      actor: { name, email: normalizedEmail, role: "guest" },
+      action: "auth.register_otp_sent",
+      category: "auth",
       entityType: "User",
-      entityId: newUser.id,
-      entityLabel: newUser.email,
-      summary: `New customer ${newUser.name} (${newUser.email}) registered.`,
-      notification: {
-        type: "success",
-        title: "New User Registered",
-        message: `${newUser.name} (${newUser.email}) created a new account.`,
-        href: `/admin/users?open=${encodeURIComponent(newUser.id)}`,
-        requiredPermission: PERMISSIONS.USERS_READ,
-      },
-      customerNotification: {
-        targetUserId: newUser.id,
-        type: "success",
-        title: "Welcome to PaymentHub",
-        message: "Your account is ready. Explore products or view your receipts anytime.",
-        href: "/#products",
-      },
+      entityLabel: normalizedEmail,
+      status: "success",
+      summary: `Verification OTP sent to ${normalizedEmail} to complete account registration.`,
     });
 
-    const response = NextResponse.json({
-      success: true,
-      user: {
-        id: newUser.id,
-        _id: newUser.id,
-        name: newUser.name,
-        email: newUser.email,
-        role: newUser.role,
-        permissions: [],
+    return NextResponse.json(
+      {
+        success: true,
+        requiresVerification: true,
+        email: normalizedEmail,
+        expiresInSeconds: otpResult.expiresInSeconds,
+        cooldownSeconds: otpResult.cooldownSeconds,
+        ...(otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}),
+        message: `We sent a 6-digit verification code to ${normalizedEmail}.`,
       },
-    });
-
-    setAuthCookie(response, token);
-
-    return response;
+      { status: 202 }
+    );
   } catch (error: unknown) {
     console.error("[Register Error]", error);
     return NextResponse.json(
-      { error: getErrorMessage(error, "Failed to register user.") },
+      { error: getErrorMessage(error, "Failed to initiate registration.") },
       { status: 500 }
     );
   }

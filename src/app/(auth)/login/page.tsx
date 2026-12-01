@@ -8,6 +8,8 @@ import { useToast } from "@/context/ToastContext";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
 import PasswordInput from "@/components/ui/PasswordInput";
 import { BrandLogoMark } from "@/components/BrandLogo";
+import EmailOtpStep from "@/components/auth/EmailOtpStep";
+import type { AuthUser } from "@/context/AuthContext";
 import { ACCOUNT_DEACTIVATED_MESSAGE } from "@/lib/constants";
 import { isAdminPortalUser } from "@/lib/permissions";
 import {
@@ -26,6 +28,11 @@ function LoginContent() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [otpChallenge, setOtpChallenge] = useState<{
+    email: string;
+    cooldownSeconds: number;
+    devOtp?: string | null;
+  } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{
     email?: string;
     password?: string;
@@ -45,11 +52,46 @@ function LoginContent() {
       ? ACCOUNT_DEACTIVATED_MESSAGE
       : null);
 
+  const completeSignIn = (
+    signedInUser: AuthUser | undefined,
+    claimedGuestOrders = 0
+  ) => {
+    if (signedInUser) {
+      setUser(signedInUser);
+    }
+
+    toast.success(
+      "Welcome back",
+      claimedGuestOrders > 0
+        ? `Signed in as ${signedInUser?.name || email}. Linked ${claimedGuestOrders} guest receipt${
+            claimedGuestOrders === 1 ? "" : "s"
+          } to your account.`
+        : `Signed in as ${signedInUser?.name || email}.`
+    );
+
+    if (
+      redirectTarget &&
+      (!signedInUser ||
+        !isAdminPortalUser(signedInUser) ||
+        !redirectTarget.startsWith("/admin"))
+    ) {
+      router.push(redirectTarget);
+    } else if (signedInUser && isAdminPortalUser(signedInUser)) {
+      router.push("/admin");
+    } else if (claimedGuestOrders > 0) {
+      router.push("/my-orders");
+    } else {
+      router.push("/");
+    }
+    router.refresh();
+  };
+
   const handleFill = (userEmail: string, userPass: string) => {
     setEmail(userEmail);
     setPassword(userPass);
     setFieldErrors({});
     setError(null);
+    setOtpChallenge(null);
     setDismissedDeactivatedNotice(true);
   };
 
@@ -99,24 +141,24 @@ function LoginContent() {
         );
         return;
       }
+      if (res.status === 403 && data.code === "EMAIL_VERIFICATION_REQUIRED") {
+        setOtpChallenge({
+          email: data.email || email.trim().toLowerCase(),
+          cooldownSeconds: Number(data.cooldownSeconds ?? 60),
+          devOtp: typeof data.devOtp === "string" ? data.devOtp : null,
+        });
+        toast.info(
+          "Email verification required",
+          `Enter the 6-digit code sent to ${data.email || email}.`
+        );
+        return;
+      }
+
       if (!res.ok) {
         throw new Error(data.error || "Login failed.");
       }
 
-      if (data.user) {
-        setUser(data.user);
-      }
-
-      toast.success("Welcome back", `Signed in as ${data.user?.name || email}.`);
-
-      if (redirectTarget && (!isAdminPortalUser(data.user) || !redirectTarget.startsWith("/admin"))) {
-        router.push(redirectTarget);
-      } else if (data.user && isAdminPortalUser(data.user)) {
-        router.push("/admin");
-      } else {
-        router.push("/");
-      }
-      router.refresh();
+      completeSignIn(data.user, Number(data.claimedGuestOrders ?? 0));
     } catch (err: unknown) {
       const msg = getErrorMessage(err, "Login failed.");
       setError(msg);
@@ -169,7 +211,7 @@ function LoginContent() {
           </div>
         )}
 
-        {displayedError && (
+        {displayedError && !otpChallenge && (
           <div className="mb-4">
             <FormAlert
               message={displayedError}
@@ -181,6 +223,22 @@ function LoginContent() {
           </div>
         )}
 
+        {otpChallenge ? (
+          <EmailOtpStep
+            email={otpChallenge.email}
+            purpose="verify_email"
+            initialCooldownSeconds={otpChallenge.cooldownSeconds}
+            initialDevOtp={otpChallenge.devOtp}
+            backLabel="Back to sign in"
+            onBack={() => {
+              setOtpChallenge(null);
+              setError(null);
+            }}
+            onSuccess={({ user: verifiedUser, claimedGuestOrders }) => {
+              completeSignIn(verifiedUser, claimedGuestOrders ?? 0);
+            }}
+          />
+        ) : (
         <form noValidate onSubmit={handleSubmit} className="space-y-4 text-sm">
           <FormField label="Email Address" error={fieldErrors.email}>
             <div className="relative">
@@ -231,6 +289,7 @@ function LoginContent() {
             )}
           </button>
         </form>
+        )}
 
         <div className="text-center mt-6 text-xs text-slate-500">
           Don&apos;t have an account?{" "}

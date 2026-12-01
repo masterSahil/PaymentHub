@@ -81,6 +81,18 @@ const ACTION_INFO_MAP: Record<string, { title: string; subtitle: string }> = {
     title: "Signed Out",
     subtitle: "Active session ended by user.",
   },
+  "auth.register_otp_sent": {
+    title: "Registration OTP Sent",
+    subtitle: "6-digit email verification code dispatched for signup.",
+  },
+  "auth.login_verification_required": {
+    title: "Email Verification Required",
+    subtitle: "Unverified account prompted for email OTP during sign-in.",
+  },
+  "auth.email_verified": {
+    title: "Email Address Verified",
+    subtitle: "Account email verified via 6-digit OTP.",
+  },
   "user.registered": {
     title: "New Account Registered",
     subtitle: "A new customer profile was created.",
@@ -242,6 +254,7 @@ const METADATA_LABELS: Record<string, string> = {
   event: "Webhook Event",
   nameChanged: "Name Updated",
   passwordChanged: "Password Updated",
+  claimedGuestOrders: "Guest Orders Linked",
 };
 
 const IGNORED_METADATA_KEYS = new Set([

@@ -118,7 +118,13 @@ export async function seedDatabase() {
         email: adminEmail,
         password: hashedPassword,
         role: "admin",
+        emailVerifiedAt: new Date(),
       },
+    });
+  } else if (!existingAdmin.emailVerifiedAt) {
+    await prisma.user.update({
+      where: { id: existingAdmin.id },
+      data: { emailVerifiedAt: new Date() },
     });
   }
 
@@ -133,7 +139,13 @@ export async function seedDatabase() {
         email: userEmail,
         password: hashedPassword,
         role: "user",
+        emailVerifiedAt: new Date(),
       },
+    });
+  } else if (!existingUser.emailVerifiedAt) {
+    await prisma.user.update({
+      where: { id: existingUser.id },
+      data: { emailVerifiedAt: new Date() },
     });
   }
 

@@ -225,6 +225,7 @@ export async function POST(req: NextRequest) {
           roleId: resolvedRoleId ?? null,
           permissions: resolvedRoleId ? [] : [...MANDATORY_ADMIN_PERMISSIONS],
           isActive,
+          emailVerifiedAt: new Date(),
         },
         select: TEAM_MEMBER_SELECT,
       });

@@ -232,18 +232,39 @@ export function setGuestOrderCookie(
 }
 
 /**
- * Links any guest orders placed in the current browser session (matching the
- * user's verified account email) to their account upon login or registration.
+ * Links guest orders matching the user's email to their account upon verified
+ * login or registration.
+ *
+ * When `emailVerified` is true (standard after email OTP verification or for
+ * verified accounts), ALL unlinked guest orders placed with that email across
+ * any device or browser are claimed safely. Otherwise, claiming is restricted
+ * to orders placed in the current browser session's signed guest cookie.
  */
 export async function claimGuestOrdersForUser(
   userId: string,
-  email: string
+  email: string,
+  options?: { emailVerified?: boolean }
 ): Promise<number> {
   try {
+    const normalizedEmail = email.toLowerCase().trim();
+    if (!normalizedEmail) return 0;
+
+    if (options?.emailVerified) {
+      const result = await prisma.order.updateMany({
+        where: {
+          userId: null,
+          user: { path: ["email"], equals: normalizedEmail },
+        },
+        data: {
+          userId,
+        },
+      });
+      return result.count;
+    }
+
     const guestOrderIds = await getGuestOrderIds();
     if (guestOrderIds.length === 0) return 0;
 
-    const normalizedEmail = email.toLowerCase().trim();
     const result = await prisma.order.updateMany({
       where: {
         id: { in: guestOrderIds },

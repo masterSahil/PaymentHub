@@ -9,6 +9,7 @@ import {
 } from "@/lib/auth";
 import { recordActivity } from "@/lib/activity";
 import { recordAuditLog } from "@/lib/audit";
+import { issueEmailOtp } from "@/lib/email-otp";
 import {
   ACCOUNT_DEACTIVATED_CODE,
   ACCOUNT_DEACTIVATED_MESSAGE,
@@ -126,6 +127,60 @@ export async function POST(req: NextRequest) {
       return response;
     }
 
+    if (!user.emailVerifiedAt) {
+      const otpResult = await issueEmailOtp({
+        email: user.email,
+        purpose: "verify_email",
+        recipientName: user.name,
+      });
+
+      if (!otpResult.ok) {
+        return NextResponse.json(
+          {
+            error: otpResult.error,
+            code: otpResult.code,
+            ...(otpResult.retryAfterSeconds !== undefined
+              ? { retryAfterSeconds: otpResult.retryAfterSeconds }
+              : {}),
+          },
+          { status: otpResult.status }
+        );
+      }
+
+      await recordAuditLog({
+        req,
+        actor: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+        },
+        action: "auth.login_verification_required",
+        category: "auth",
+        entityType: "User",
+        entityId: user.id,
+        entityLabel: user.email,
+        status: "warning",
+        summary: `Email verification OTP sent to unverified account ${user.email} during sign-in.`,
+      });
+
+      const response = NextResponse.json(
+        {
+          error:
+            "Please verify your email address with the 6-digit code sent to your inbox.",
+          code: "EMAIL_VERIFICATION_REQUIRED",
+          requiresVerification: true,
+          email: user.email,
+          expiresInSeconds: otpResult.expiresInSeconds,
+          cooldownSeconds: otpResult.cooldownSeconds,
+          ...(otpResult.devOtp ? { devOtp: otpResult.devOtp } : {}),
+        },
+        { status: 403 }
+      );
+      clearAuthCookie(response);
+      return response;
+    }
+
     const activeRole =
       user.assignedRole && !user.assignedRole.deletedAt
         ? user.assignedRole
@@ -152,7 +207,11 @@ export async function POST(req: NextRequest) {
       roleName,
     });
 
-    await claimGuestOrdersForUser(user.id, user.email);
+    const claimedGuestOrders = await claimGuestOrdersForUser(
+      user.id,
+      user.email,
+      { emailVerified: true }
+    );
 
     const isAdminActor = isAdminPortalUser({
       role: user.role,
@@ -173,8 +232,16 @@ export async function POST(req: NextRequest) {
       entityId: user.id,
       entityLabel: user.email,
       status: "success",
-      summary: `${isAdminActor ? "Admin" : "User"} ${user.name} (${user.email}) signed in.`,
-      metadata: { role: user.role, roleName },
+      summary: `${isAdminActor ? "Admin" : "User"} ${user.name} (${user.email}) signed in${
+        claimedGuestOrders > 0
+          ? ` and claimed ${claimedGuestOrders} guest order(s)`
+          : ""
+      }.`,
+      metadata: {
+        role: user.role,
+        roleName,
+        ...(claimedGuestOrders > 0 ? { claimedGuestOrders } : {}),
+      },
       notification: {
         type: "info",
         title: isAdminActor ? "Admin Signed In" : "User Signed In",
@@ -186,6 +253,7 @@ export async function POST(req: NextRequest) {
 
     const response = NextResponse.json({
       success: true,
+      claimedGuestOrders,
       user: {
         id: user.id,
         _id: user.id,

@@ -24,24 +24,42 @@ model Role {
 }
 
 model User {
-  id           String             @id @default(cuid())
-  name         String
-  email        String             @unique
-  password     String
-  role         String             @default("user")
-  roleId       String?
-  assignedRole Role?              @relation(fields: [roleId], references: [id], onDelete: SetNull)
-  permissions  String[]           @default([])
-  isActive     Boolean            @default(true)
-  deletedAt    DateTime?
-  createdAt    DateTime           @default(now())
-  updatedAt    DateTime           @updatedAt
-  orders       Order[]
-  readReceipts NotificationRead[]
+  id              String             @id @default(cuid())
+  name            String
+  email           String             @unique
+  password        String
+  role            String             @default("user")
+  roleId          String?
+  assignedRole    Role?              @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  permissions     String[]           @default([])
+  isActive        Boolean            @default(true)
+  emailVerifiedAt DateTime?
+  deletedAt       DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  orders          Order[]
+  readReceipts    NotificationRead[]
 
   @@index([roleId])
   @@index([deletedAt])
   @@map("users")
+}
+
+model EmailVerificationOtp {
+  id          String    @id @default(cuid())
+  email       String
+  purpose     String
+  otpHash     String
+  payload     Json?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([email, purpose, createdAt])
+  @@index([expiresAt])
+  @@map("email_verification_otps")
 }
 
 model Product {

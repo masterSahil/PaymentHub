@@ -8,6 +8,7 @@ import { useToast } from "@/context/ToastContext";
 import { FormAlert, FormField, getInputClassName } from "@/components/ui/FormField";
 import PasswordInput from "@/components/ui/PasswordInput";
 import { BrandLogoMark } from "@/components/BrandLogo";
+import EmailOtpStep from "@/components/auth/EmailOtpStep";
 import {
   buildErrorPageUrl,
   getErrorMessage,
@@ -25,6 +26,11 @@ function RegisterContent() {
   const [email, setEmail] = useState(searchParams.get("email") || "");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [otpChallenge, setOtpChallenge] = useState<{
+    email: string;
+    cooldownSeconds: number;
+    devOtp?: string | null;
+  } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{
     name?: string;
     email?: string;
@@ -89,6 +95,19 @@ function RegisterContent() {
         throw new Error(data.error || "Registration failed.");
       }
 
+      if (data.requiresVerification) {
+        setOtpChallenge({
+          email: data.email || email.trim().toLowerCase(),
+          cooldownSeconds: Number(data.cooldownSeconds ?? 60),
+          devOtp: typeof data.devOtp === "string" ? data.devOtp : null,
+        });
+        toast.info(
+          "Verification code sent",
+          `Enter the 6-digit code sent to ${data.email || email}.`
+        );
+        return;
+      }
+
       if (data.user) {
         setUser(data.user);
       }
@@ -128,12 +147,41 @@ function RegisterContent() {
           </div>
         )}
 
-        {error && (
+        {error && !otpChallenge && (
           <div className="mb-4">
             <FormAlert message={error} />
           </div>
         )}
 
+        {otpChallenge ? (
+          <EmailOtpStep
+            email={otpChallenge.email}
+            purpose="register"
+            initialCooldownSeconds={otpChallenge.cooldownSeconds}
+            initialDevOtp={otpChallenge.devOtp}
+            backLabel="Edit signup details"
+            onBack={() => {
+              setOtpChallenge(null);
+              setError(null);
+            }}
+            onSuccess={({ user: verifiedUser, claimedGuestOrders }) => {
+              if (verifiedUser) {
+                setUser(verifiedUser);
+              }
+              const claimedCount = claimedGuestOrders ?? 0;
+              toast.success(
+                "Account verified",
+                claimedCount > 0
+                  ? `Welcome, ${verifiedUser?.name || name}! Linked ${claimedCount} guest receipt${
+                      claimedCount === 1 ? "" : "s"
+                    } to your account.`
+                  : `Welcome to PaymentHub, ${verifiedUser?.name || name}!`
+              );
+              router.push(redirectTarget || (claimedCount > 0 ? "/my-orders" : "/"));
+              router.refresh();
+            }}
+          />
+        ) : (
         <form noValidate onSubmit={handleSubmit} className="space-y-4 text-sm">
           <FormField label="Full Name" error={fieldErrors.name}>
             <div className="relative">
@@ -192,9 +240,10 @@ function RegisterContent() {
             disabled={loading}
             className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold transition-all shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
           >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Create Account"}
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Continue with Email Verification"}
           </button>
         </form>
+        )}
 
         <div className="text-center mt-6 text-sm text-slate-500">
           Already have an account?{" "}
