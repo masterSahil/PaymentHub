@@ -93,6 +93,10 @@ const ACTION_INFO_MAP: Record<string, { title: string; subtitle: string }> = {
     title: "Customer Account Deactivated",
     subtitle: "Account access was suspended by an administrator.",
   },
+  "user.deleted": {
+    title: "Customer Account Deleted",
+    subtitle: "Customer permanently deleted their account.",
+  },
   "profile.updated": {
     title: "Profile Details Updated",
     subtitle: "Account information or credentials were updated.",
