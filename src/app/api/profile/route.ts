@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser, setAuthCookie, signToken } from "@/lib/auth";
+import {
+  clearAuthCookie,
+  getCurrentUser,
+  setAuthCookie,
+  signToken,
+} from "@/lib/auth";
 import { recordActivity, toAuditActor } from "@/lib/activity";
-import { PERMISSIONS } from "@/lib/permissions";
+import { isAdminPortalUser, PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { getErrorMessage } from "@/lib/utils";
+import { buildSoftDeletedKey, getErrorMessage } from "@/lib/utils";
 import bcrypt from "bcryptjs";
 
 export async function PUT(req: NextRequest) {
@@ -164,6 +169,146 @@ export async function PUT(req: NextRequest) {
     console.error("[Profile Update Error]", error);
     return NextResponse.json(
       { error: getErrorMessage(error, "Failed to update profile.") },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const session = await getCurrentUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    if (isAdminPortalUser(session)) {
+      return NextResponse.json(
+        { error: "Administrator accounts cannot be deleted from customer settings." },
+        { status: 403 }
+      );
+    }
+
+    const body = (await req.json().catch(() => ({}))) as {
+      password?: unknown;
+    };
+    const password = typeof body?.password === "string" ? body.password : "";
+
+    if (!password) {
+      return NextResponse.json(
+        { error: "Please enter your current password to confirm account deletion." },
+        { status: 400 }
+      );
+    }
+
+    const user = await prisma.user.findFirst({
+      where: { id: session.userId, deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        password: true,
+        role: true,
+        roleId: true,
+        permissions: true,
+      },
+    });
+
+    if (!user) {
+      const response = NextResponse.json(
+        { error: "Account not found." },
+        { status: 404 }
+      );
+      clearAuthCookie(response);
+      return response;
+    }
+
+    if (
+      user.role !== "user" ||
+      isAdminPortalUser({
+        role: user.role,
+        roleId: user.roleId,
+        permissions: user.permissions,
+      })
+    ) {
+      return NextResponse.json(
+        { error: "Administrator accounts cannot be deleted from customer settings." },
+        { status: 403 }
+      );
+    }
+
+    const isMatch = await bcrypt.compare(password, user.password || "");
+    if (!isMatch) {
+      return NextResponse.json(
+        { error: "Incorrect password. Please try again." },
+        { status: 400 }
+      );
+    }
+
+    const deleted = await prisma.$transaction(async (tx) => {
+      const result = await tx.user.updateMany({
+        where: { id: user.id, deletedAt: null },
+        data: {
+          deletedAt: new Date(),
+          isActive: false,
+          password: "",
+          roleId: null,
+          permissions: [],
+          email: buildSoftDeletedKey(user.email, user.id),
+        },
+      });
+
+      if (result.count === 0) {
+        return false;
+      }
+
+      await tx.notificationRead.deleteMany({
+        where: { userId: user.id },
+      });
+      await tx.notification.deleteMany({
+        where: { audience: "user", targetUserId: user.id },
+      });
+
+      return true;
+    });
+
+    if (!deleted) {
+      const response = NextResponse.json(
+        { error: "Account not found." },
+        { status: 404 }
+      );
+      clearAuthCookie(response);
+      return response;
+    }
+
+    await recordActivity({
+      req,
+      actor: toAuditActor(session),
+      action: "user.deleted",
+      category: "user",
+      entityType: "User",
+      entityId: user.id,
+      entityLabel: user.email,
+      status: "warning",
+      summary: `${user.name} (${user.email}) permanently deleted their customer account.`,
+      notification: {
+        type: "warning",
+        title: "Customer Account Deleted",
+        message: `${user.name} (${user.email}) deleted their account.`,
+        href: "/admin/users",
+        requiredPermission: PERMISSIONS.USERS_READ,
+      },
+    });
+
+    const response = NextResponse.json({
+      success: true,
+      message: "Your account has been permanently deleted.",
+    });
+    clearAuthCookie(response);
+    return response;
+  } catch (error: unknown) {
+    console.error("[Profile Delete Error]", error);
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to delete account.") },
       { status: 500 }
     );
   }
